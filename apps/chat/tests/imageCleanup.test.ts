@@ -145,6 +145,7 @@ function actions(): MessageActions {
 const view = () => ({
   show: vi.fn(),
   apply: vi.fn(),
+  showToolProgress: vi.fn(),
   showError: vi.fn(),
   endTurn: vi.fn(),
   reset: vi.fn(),

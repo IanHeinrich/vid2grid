@@ -6,7 +6,6 @@ import type {
   ModelInfo,
   RemovedVideo,
   SeenNote,
-  ToolCall,
   UserMessage,
   VideoAttachment,
 } from "../../types";
@@ -14,7 +13,7 @@ import type { CoverageStrip } from "../video/coverageStrip";
 import type { ModelPicker } from "../modelPicker/modelPicker";
 import type { PickerSettings } from "../modelPicker/pickerModel";
 import type { VideoView } from "../video/context";
-import type { TurnStep } from "./activity";
+import type { PendingCall, TurnStep } from "./activity";
 import type { Lightbox } from "./lightbox";
 import type { SeenRender } from "./seenDetails";
 import type { MarkdownOptions } from "./markdown";
@@ -78,6 +77,9 @@ export interface ActivityView {
   el: HTMLLIElement;
   details: HTMLDetailsElement;
   summary: HTMLElement;
+  summaryText: HTMLElement;
+  // How far the running call has got, when it reports that.
+  bar: HTMLProgressElement;
   body: HTMLElement;
   images: Entry;
   // The steps changed since the body was last built.
@@ -108,12 +110,13 @@ export interface TurnView {
   live: string | null;
   streamingId: string | null;
   // Calls started and not yet done; a listen call can still run after a later call finishes.
-  pendingCalls: ToolCall[];
+  pendingCalls: PendingCall[];
 }
 
 export interface Waiting {
   turn: TurnView;
   timer: ReturnType<typeof setInterval>;
+  refresh: () => void;
 }
 
 export interface Editor {

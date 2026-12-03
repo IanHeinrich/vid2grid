@@ -80,14 +80,72 @@ describe("turnAudio", () => {
     expect((await turnAudio(off.base)).speech).toBeUndefined();
   });
 
-  it("shows analysis progress and clears only what it showed", async () => {
+  it("clears the status line only when it showed something", async () => {
     const { base, status } = input();
     const { progress } = await turnAudio(base);
     progress.clear();
     expect(status.clear).not.toHaveBeenCalled();
-    progress.show({ stage: "sounds", done: 1, total: 2 });
-    expect(status.show).toHaveBeenCalledWith("Listening for sounds… 50%");
-    progress.clear();
+  });
+
+  it("updates the status line only when what runs changes or every 10 seconds", async () => {
+    const onProgress = vi.fn();
+    let now = 0;
+    const { base, status } = input({ onProgress, now: () => now });
+    const { progress } = await turnAudio(base);
+    const report = progress.listening("c1", { startSeconds: 0, endSeconds: 600 });
+    report({ activity: "both", fraction: 0.01 });
+    expect(status.show).toHaveBeenLastCalledWith(
+      "Listening to 0:00 to 10:00 · Analysing audio · 1%",
+    );
+    now = 4_000;
+    report({ activity: "both", fraction: 0.2 });
+    expect(status.show).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenLastCalledWith("c1", {
+      text: "Listening to 0:00 to 10:00 · Analysing audio · 20%",
+      left: undefined,
+      fraction: 0.2,
+    });
+    now = 5_000;
+    report({ activity: "speech", fraction: 0.3 });
+    expect(status.show).toHaveBeenCalledTimes(2);
+    now = 15_000;
+    report({ activity: "speech", fraction: 0.5 });
+    expect(status.show).toHaveBeenLastCalledWith(
+      "Listening to 0:00 to 10:00 · Transcribing speech · 50% · about 20 s left",
+    );
+    expect(onProgress).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets go of a call once it has ended, but not when another call ends", async () => {
+    const onProgress = vi.fn();
+    const { base, status } = input({ onProgress });
+    const { progress } = await turnAudio(base);
+    const report = progress.listening("c1", { startSeconds: 0, endSeconds: 300 });
+    report({ activity: "speech", fraction: 0.1 });
+    progress.ended("c2");
+    expect(status.clear).not.toHaveBeenCalled();
+    progress.ended("c1");
     expect(status.clear).toHaveBeenCalledTimes(1);
+    report({ activity: "speech", fraction: 0.5 });
+    expect(status.show).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays quiet after the turn is stopped or over", async () => {
+    const controller = new AbortController();
+    const stopped = input({ signal: controller.signal });
+    const { progress } = await turnAudio(stopped.base);
+    const report = progress.listening("c1", { startSeconds: 0, endSeconds: 300 });
+    controller.abort();
+    report({ activity: "speech", fraction: 0.1 });
+    expect(stopped.status.show).not.toHaveBeenCalled();
+    const over = input();
+    const audio = await turnAudio(over.base);
+    const late = audio.progress.listening("c1", { startSeconds: 0, endSeconds: 300 });
+    late({ activity: "speech", fraction: 0.1 });
+    audio.progress.clear();
+    expect(over.status.clear).toHaveBeenCalledTimes(1);
+    late({ activity: "speech-model", fraction: 0.1, downloaded: 0.5 });
+    expect(over.status.show).toHaveBeenCalledTimes(1);
   });
 });

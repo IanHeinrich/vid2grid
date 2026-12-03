@@ -6,7 +6,7 @@ import {
   type AudioTrack,
 } from "@vid2grid/core";
 import { DECODED_SAMPLE_RATE, decodeAudioRange } from "../capture/audioExtraction";
-import { transcribeInPieces } from "../transcribe/transcription";
+import { transcribeInWindows } from "../transcribe/transcription";
 import { resampleLinear } from "./resample";
 import { scoreSoundWindows } from "./soundClassification";
 
@@ -18,7 +18,7 @@ export function createBrowserAudioPorts(file: File): AudioAnalysisPorts {
       decodeAudioRange(file, startSeconds, endSeconds, call.signal),
     scoreWindows: scoreSoundWindows,
     transcribe: (samples, sampleRate, offsetSeconds, call = {}) =>
-      transcribeInPieces(
+      transcribeInWindows(
         sampleRate === DECODED_SAMPLE_RATE
           ? samples
           : resampleLinear(samples, sampleRate, DECODED_SAMPLE_RATE),

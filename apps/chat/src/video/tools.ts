@@ -75,7 +75,10 @@ function toolRunner(ctx: ToolRunnerContext): RunTool {
         return withVideo((sheets) => runNote(sheets, args.value));
       case "listen":
         return withVideo(({ file, info, video }) =>
-          runListen({ file, info, video, ...(ctx.audio && { audio: ctx.audio }) }, args.value),
+          runListen(
+            { file, info, video, callId: call.id, ...(ctx.audio && { audio: ctx.audio }) },
+            args.value,
+          ),
         );
       case "recall":
         return runRecall(ctx, args.value);

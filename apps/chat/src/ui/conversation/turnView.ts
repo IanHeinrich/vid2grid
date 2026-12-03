@@ -5,9 +5,12 @@ import {
   activitySummary,
   answerOf,
   hasActivity,
+  pendingStatus,
   prefacesOf,
+  shownCall,
   renderActivityBody,
   streamingBodyKey,
+  updatePendingCalls,
   updateStreamingReasoning,
 } from "./activity";
 import {
@@ -92,6 +95,14 @@ function activityView(): ActivityView {
   details.className = "activity-details";
   const summary = document.createElement("summary");
   summary.className = "activity-summary";
+  const summaryText = document.createElement("span");
+  const bar = document.createElement("progress");
+  bar.className = "activity-progress";
+  bar.max = 1;
+  bar.hidden = true;
+  // The summary's text already holds the percent, and a summary reads as one button anyway.
+  bar.setAttribute("aria-hidden", "true");
+  summary.append(summaryText, bar);
   const body = document.createElement("div");
   body.className = "activity-body";
   details.append(summary, body);
@@ -100,6 +111,8 @@ function activityView(): ActivityView {
     el,
     details,
     summary,
+    summaryText,
+    bar,
     body,
     images: newEntry("div", ""),
     dirty: true,
@@ -232,12 +245,27 @@ export function renderActivity(
   view.el.hidden = !visible;
   if (!visible) return;
   const tokens = replyUsageText(turn.user ? [turn.user, ...turn.steps] : turn.steps);
-  view.summary.textContent =
+  view.summaryText.textContent =
     turn.live ?? `${activitySummary(turn.steps, notes)}${tokens === "" ? "" : ` · ${tokens}`}`;
   view.el.classList.toggle("is-live", turn.live !== null);
+  renderBar(view.bar, turn.live === null ? undefined : shownCall(turn.pendingCalls)?.progress);
   if (!view.details.open) return;
   if (streamed && grewInPlace(turn, streamed)) return;
   if (needsRebuild(turn)) renderActivityContent(ctx, turn);
+  else updatePendingCalls(view.body, pendingText(turn));
+}
+
+function renderBar(bar: HTMLProgressElement, progress: { fraction: number } | undefined): void {
+  bar.hidden = progress === undefined;
+  if (progress) bar.value = progress.fraction;
+}
+
+function pendingText(turn: TurnView): (callId: string) => string | undefined {
+  const now = Date.now();
+  return (callId) => {
+    const pending = turn.pendingCalls.find(({ call }) => call.id === callId);
+    return pending && pendingStatus(pending, Math.floor((now - pending.startedAt) / 1000));
+  };
 }
 
 function needsRebuild(turn: TurnView): boolean {
@@ -271,6 +299,7 @@ function renderActivityContent(ctx: ConversationContext, turn: TurnView): void {
     turn.steps,
     {
       live: turn.live !== null,
+      pendingText: pendingText(turn),
       thumbnail: (ref, messageId, index) => thumbnail(ctx, images, ref, messageId, index),
       seek,
       seen: seenRender(ctx, turnTextOptions(ctx, turn)),

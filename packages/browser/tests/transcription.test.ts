@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { transcribeInPieces, transcribeTimed } from "../src/transcribe/transcription";
+import { transcribeInWindows, transcribeTimed } from "../src/transcribe/transcription";
 import type { TranscribeRequest } from "../src/transcribe/transcriptionWorker";
 import { FakeWorker } from "./fakeWorker";
 
@@ -148,88 +148,249 @@ describe("transcribeTimed", () => {
 
 const RATE = 100;
 
-function speech(seconds: number): Float32Array {
-  return new Float32Array(seconds * RATE).fill(0.1);
+function sound(...parts: [seconds: number, level: number][]): Float32Array {
+  return Float32Array.from(
+    parts.flatMap(([seconds, level]) => Array.from({ length: seconds * RATE }, () => level)),
+  );
 }
 
-function clipOf(payload: TranscribeRequest): Float32Array {
-  if (payload.kind !== "clip") throw new Error(`Expected a clip, got a ${payload.kind}`);
+function samplesOf(payload: TranscribeRequest, kind: "clip" | "window"): Float32Array {
+  if (payload.kind !== kind) throw new Error(`Expected a ${kind}, got a ${payload.kind}`);
   return payload.samples;
 }
 
-describe("transcribeInPieces", () => {
-  it("asks for each five second piece without timestamps and stamps its cue", async () => {
-    const samples = speech(12);
+function progressOf(onProgress: ReturnType<typeof vi.fn>): unknown[] {
+  return onProgress.mock.calls.map(([progress]: unknown[]) => progress);
+}
+
+describe("transcribeInWindows", () => {
+  it("sends each window as a copy of its own and joins their tokens into cues", async () => {
+    const samples = sound([45, 0.1]);
     const onProgress = vi.fn();
     const before = receivedCount();
-    const transcribing = transcribeInPieces(samples, RATE, 100, onProgress);
+    const transcribing = transcribeInWindows(samples, RATE, 100, onProgress);
 
     const first = await nextRequest(before + 1);
-    const firstClip = clipOf(first.request.payload);
-    expect(firstClip).toHaveLength(5 * RATE);
-    expect(first.transfer).toEqual([firstClip.buffer]);
+    const firstWindow = samplesOf(first.request.payload, "window");
+    expect(firstWindow).toHaveLength(30 * RATE);
+    expect(firstWindow.buffer).not.toBe(samples.buffer);
+    expect(first.transfer).toEqual([firstWindow.buffer]);
     theWorker().reply({
       id: first.request.id,
       type: "progress",
-      progress: { stage: "model", done: 50, total: 100 },
+      progress: { stage: "model", done: 40, total: 100 },
     });
-    theWorker().reply({
-      id: first.request.id,
-      type: "progress",
-      progress: { stage: "transcribe", done: 99, total: 100 },
-    });
-    theWorker().reply({
-      id: first.request.id,
-      type: "result",
-      result: [{ start: 0, end: null, text: " Hello there." }],
-    });
+    theWorker().reply({ id: first.request.id, type: "result", result: [1, 2] });
 
     const second = await nextRequest(before + 2);
-    theWorker().reply({
-      id: second.request.id,
-      type: "result",
-      result: [{ start: 0, end: null, text: " [BLANK_AUDIO]" }],
-    });
+    expect(samplesOf(second.request.payload, "window")).toHaveLength(25 * RATE);
+    theWorker().reply({ id: second.request.id, type: "result", result: [3] });
 
-    const third = await nextRequest(before + 3);
-    expect(clipOf(third.request.payload)).toHaveLength(2 * RATE);
+    const join = await nextRequest(before + 3);
+    expect(join.request.payload).toEqual({
+      kind: "join",
+      windows: [
+        { tokens: [1, 2], stride: [30, 0, 5] },
+        { tokens: [3], stride: [25, 5, 0] },
+      ],
+    });
     theWorker().reply({
-      id: third.request.id,
+      id: join.request.id,
       type: "result",
-      result: [{ start: 0, end: null, text: " (laughter)" }],
+      result: [
+        { start: 2, end: 4, text: " Hello" },
+        { start: 30, end: null, text: " [BLANK_AUDIO] there" },
+      ],
     });
 
     expect(await transcribing).toEqual([
-      { start: 100, end: 105, text: "Hello there." },
-      { start: 110, end: 112, text: "(laughter)" },
+      { start: 102, end: 104, text: "Hello" },
+      { start: 130, end: 130, text: "there" },
     ]);
-    expect(samples).toHaveLength(12 * RATE);
-    expect(onProgress.mock.calls.map(([progress]: unknown[]) => progress)).toEqual([
-      { stage: "model", done: 50, total: 100 },
-      { stage: "transcribe", done: 1, total: 3 },
-      { stage: "transcribe", done: 2, total: 3 },
+    expect(receivedCount()).toBe(before + 3);
+    expect(samples).toHaveLength(45 * RATE);
+    expect(progressOf(onProgress)).toEqual([
+      { stage: "model", done: 40, total: 100 },
+      { stage: "transcribe", done: 1, total: 2 },
+      { stage: "transcribe", done: 2, total: 2 },
+    ]);
+  });
+
+  it("leaves a silent window out and joins the windows after it from where they start", async () => {
+    const onProgress = vi.fn();
+    const before = receivedCount();
+    const transcribing = transcribeInWindows(sound([30, 0], [35, 0.1]), RATE, 100, onProgress);
+
+    const first = await nextRequest(before + 1);
+    expect(onProgress).toHaveBeenCalledWith({ stage: "transcribe", done: 1, total: 3 });
+    expect(samplesOf(first.request.payload, "window")).toEqual(sound([10, 0], [20, 0.1]));
+    theWorker().reply({ id: first.request.id, type: "result", result: [1] });
+    const second = await nextRequest(before + 2);
+    theWorker().reply({ id: second.request.id, type: "result", result: [2] });
+
+    const join = await nextRequest(before + 3);
+    expect(join.request.payload).toEqual({
+      kind: "join",
+      windows: [
+        { tokens: [1], stride: [30, 0, 5] },
+        { tokens: [2], stride: [25, 5, 0] },
+      ],
+    });
+    theWorker().reply({
+      id: join.request.id,
+      type: "result",
+      result: [
+        { start: 11, end: 13, text: " Hi." },
+        { start: 30, end: null, text: " Bye." },
+      ],
+    });
+
+    expect(await transcribing).toEqual([
+      { start: 131, end: 133, text: "Hi." },
+      { start: 150, end: 150, text: "Bye." },
+    ]);
+    expect(receivedCount()).toBe(before + 3);
+  });
+
+  it("joins each run of windows split by silence on its own, from where it starts", async () => {
+    const before = receivedCount();
+    const transcribing = transcribeInWindows(sound([15, 0.1], [45, 0], [50, 0.1]), RATE, 100);
+
+    for (const tokens of [[1], [2], [3], [4]]) {
+      const window = await nextRequest(receivedCount() + 1);
+      theWorker().reply({ id: window.request.id, type: "result", result: tokens });
+    }
+    const firstJoin = await nextRequest(before + 5);
+    expect(firstJoin.request.payload).toEqual({
+      kind: "join",
+      windows: [{ tokens: [1], stride: [30, 0, 0] }],
+    });
+    theWorker().reply({
+      id: firstJoin.request.id,
+      type: "result",
+      result: [{ start: 2, end: 4, text: " Hello." }],
+    });
+
+    const secondJoin = await nextRequest(before + 6);
+    expect(secondJoin.request.payload).toEqual({
+      kind: "join",
+      windows: [
+        { tokens: [2], stride: [30, 0, 5] },
+        { tokens: [3], stride: [30, 5, 5] },
+        { tokens: [4], stride: [30, 5, 0] },
+      ],
+    });
+    theWorker().reply({
+      id: secondJoin.request.id,
+      type: "result",
+      result: [
+        { start: 22, end: 24, text: " One." },
+        { start: 30, end: 32, text: " Two." },
+        { start: 50, end: 52, text: " Three." },
+      ],
+    });
+
+    expect(await transcribing).toEqual([
+      { start: 102, end: 104, text: "Hello." },
+      { start: 162, end: 164, text: "One." },
+      { start: 170, end: 172, text: "Two." },
+      { start: 190, end: 192, text: "Three." },
+    ]);
+    expect(receivedCount()).toBe(before + 6);
+  });
+
+  it("sends nothing at all for silent audio", async () => {
+    const onProgress = vi.fn();
+    const before = receivedCount();
+
+    expect(await transcribeInWindows(sound([40, 0.0001]), RATE, 0, onProgress)).toEqual([]);
+    expect(receivedCount()).toBe(before);
+    expect(onProgress).toHaveBeenLastCalledWith({ stage: "transcribe", done: 2, total: 2 });
+  });
+
+  it("hears the audible pieces of a wordless window's own span again as plain text", async () => {
+    const samples = sound([10, 0], [5, 0.1], [15, 0], [15, 0.1]);
+    const onProgress = vi.fn();
+    const before = receivedCount();
+    const transcribing = transcribeInWindows(samples, RATE, 100, onProgress);
+
+    for (const tokens of [[1], [2]]) {
+      const window = await nextRequest(receivedCount() + 1);
+      theWorker().reply({ id: window.request.id, type: "result", result: tokens });
+    }
+    const join = await nextRequest(before + 3);
+    theWorker().reply({
+      id: join.request.id,
+      type: "result",
+      result: [
+        { start: 3, end: 4, text: " [BLANK_AUDIO]" },
+        { start: 30, end: 32, text: " Bye." },
+      ],
+    });
+
+    const clip = await nextRequest(before + 4);
+    const clipSamples = samplesOf(clip.request.payload, "clip");
+    expect(clipSamples).toEqual(sound([5, 0.1]));
+    expect(clip.transfer).toEqual([clipSamples.buffer]);
+    theWorker().reply({
+      id: clip.request.id,
+      type: "result",
+      result: [{ start: 0, end: null, text: " Hi. (noise)" }],
+    });
+
+    expect(await transcribing).toEqual([
+      { start: 110, end: 115, text: "Hi." },
+      { start: 130, end: 132, text: "Bye." },
+    ]);
+    expect(receivedCount()).toBe(before + 4);
+    expect(progressOf(onProgress)).toEqual([
+      { stage: "transcribe", done: 1, total: 2 },
+      { stage: "transcribe", done: 2, total: 2 },
       { stage: "transcribe", done: 3, total: 3 },
     ]);
   });
 
-  it("skips near-silent pieces without asking Whisper, still counting them", async () => {
-    const onProgress = vi.fn();
+  it("counts a span as heard when a cue from an earlier span runs across it", async () => {
     const before = receivedCount();
+    const transcribing = transcribeInWindows(sound([50, 0.1], [15, 0]), RATE, 0);
 
-    const cues = await transcribeInPieces(new Float32Array(10 * RATE), RATE, 0, onProgress);
+    for (const tokens of [[1], [2], [3]]) {
+      const window = await nextRequest(receivedCount() + 1);
+      theWorker().reply({ id: window.request.id, type: "result", result: tokens });
+    }
+    const join = await nextRequest(before + 4);
+    theWorker().reply({
+      id: join.request.id,
+      type: "result",
+      result: [{ start: 10, end: 40, text: " On the way back down." }],
+    });
 
-    expect(cues).toEqual([]);
-    expect(receivedCount()).toBe(before);
-    expect(onProgress).toHaveBeenLastCalledWith({ stage: "transcribe", done: 2, total: 2 });
+    const clip = await nextRequest(before + 5);
+    expect(samplesOf(clip.request.payload, "clip")).toEqual(sound([5, 0.1]));
+    theWorker().reply({
+      id: clip.request.id,
+      type: "result",
+      result: [{ start: 0, end: null, text: " Thanks." }],
+    });
+
+    expect(await transcribing).toEqual([
+      { start: 10, end: 40, text: "On the way back down." },
+      { start: 45, end: 50, text: "Thanks." },
+    ]);
+    expect(receivedCount()).toBe(before + 5);
   });
-});
 
-describe("transcribeInPieces abort", () => {
-  it("stops before the next piece once aborted", async () => {
+  it("stops before the next request once aborted", async () => {
     const controller = new AbortController();
     const reason = new Error("stopped");
     const before = receivedCount();
-    const transcribing = transcribeInPieces(speech(10), RATE, 0, undefined, controller.signal);
+    const transcribing = transcribeInWindows(
+      sound([100, 0.1]),
+      RATE,
+      0,
+      undefined,
+      controller.signal,
+    );
 
     const first = await nextRequest(before + 1);
     controller.abort(reason);
@@ -239,13 +400,13 @@ describe("transcribeInPieces abort", () => {
     expect(receivedCount()).toBe(before + 1);
   });
 
-  it("stops at once when already aborted, even with only silent pieces", async () => {
+  it("stops at once when already aborted, even with only silent windows", async () => {
     const controller = new AbortController();
     const reason = new Error("stopped");
     controller.abort(reason);
 
     await expect(
-      transcribeInPieces(new Float32Array(10 * RATE), RATE, 0, undefined, controller.signal),
+      transcribeInWindows(sound([10, 0]), RATE, 0, undefined, controller.signal),
     ).rejects.toBe(reason);
   });
 });

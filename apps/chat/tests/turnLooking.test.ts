@@ -76,6 +76,7 @@ const conversation = {
   reset: vi.fn(),
   show: vi.fn(),
   apply: vi.fn(),
+  showToolProgress: vi.fn(),
   showError: (text: string) => errors.push(text),
   endTurn: vi.fn(),
   clearErrors: vi.fn(),

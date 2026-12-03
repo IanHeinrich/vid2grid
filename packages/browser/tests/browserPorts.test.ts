@@ -11,7 +11,7 @@ vi.mock("../src/capture/frameExtraction", () => ({ extractFramesAuto }));
 vi.mock("../src/capture/audioExtraction", () => ({ openSpeechAudio, decodeAudioRange: vi.fn() }));
 vi.mock("../src/transcribe/transcription", () => ({
   transcribeTimed,
-  transcribeInPieces: vi.fn(),
+  transcribeInWindows: vi.fn(),
 }));
 
 const file = new File([], "clip.mp4");

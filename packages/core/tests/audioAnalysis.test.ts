@@ -79,7 +79,7 @@ describe("analyseAudio scoring", () => {
     expect(first?.buffer).not.toBe(audio.samples.buffer);
   });
 
-  it("reports model loading, each chunk and transcription as stages", async () => {
+  it("reports model loading, chunks and transcription, each stage in its own order", async () => {
     const scoreWindows = vi.fn<ScoreWindows>((windows, _rate, labels, call) => {
       call?.onProgress?.({ done: 50, total: 100 });
       return Promise.resolve(windows.map(() => labels.map(() => 0)));
@@ -94,14 +94,19 @@ describe("analyseAudio scoring", () => {
 
     await analyseAudio({ labels: LABELS }, ports, { onProgress: (p) => progress.push(p) });
 
-    expect(progress).toEqual([
+    const ofStages = (...stages: AudioAnalysisProgress["stage"][]) =>
+      progress.filter(({ stage }) => stages.includes(stage));
+    expect(ofStages("sound-model", "sounds")).toEqual([
       { stage: "sound-model", done: 50, total: 100 },
       { stage: "sounds", done: 16, total: 19 },
       { stage: "sound-model", done: 50, total: 100 },
       { stage: "sounds", done: 19, total: 19 },
+    ]);
+    expect(ofStages("speech-model", "speech")).toEqual([
       { stage: "speech-model", done: 10, total: 100 },
       { stage: "speech", done: 60, total: 100 },
     ]);
+    expect(progress).toHaveLength(6);
   });
 });
 
@@ -201,15 +206,51 @@ describe("analyseAudio abort", () => {
     expect(decode).not.toHaveBeenCalled();
   });
 
-  it("hands the signal to every port call", async () => {
+  it("hands decoding the caller's signal and both stages one shared signal", async () => {
     const controller = new AbortController();
     const { ports, decode, scoreWindows, transcribe } = fakePorts(decoded(2));
 
     await analyseAudio({ labels: LABELS }, ports, { signal: controller.signal });
 
     expect(decode.mock.calls[0]?.[2]).toEqual({ signal: controller.signal });
-    expect(scoreWindows.mock.calls[0]?.[3]?.signal).toBe(controller.signal);
-    expect(transcribe.mock.calls[0]?.[3]?.signal).toBe(controller.signal);
+    const stagesSignal = scoreWindows.mock.calls[0]?.[3]?.signal;
+    expect(stagesSignal?.aborted).toBe(false);
+    expect(transcribe.mock.calls[0]?.[3]?.signal).toBe(stagesSignal);
+  });
+
+  it("passes the caller's abort on to both stages", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stopped");
+    const never = () => new Promise<never>(() => {});
+    const scoreWindows = vi.fn<ScoreWindows>(never);
+    const transcribe = vi.fn<Transcribe>(never);
+    const { ports } = fakePorts(decoded(2), { scoreWindows, transcribe });
+
+    const analysing = analyseAudio({ labels: LABELS }, ports, { signal: controller.signal });
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalled());
+    controller.abort(reason);
+
+    await expect(analysing).rejects.toBe(reason);
+    expect(scoreWindows.mock.calls[0]?.[3]?.signal?.reason).toBe(reason);
+    expect(transcribe.mock.calls[0]?.[3]?.signal?.reason).toBe(reason);
+  });
+
+  it("stops transcribing, and drops its progress, once scoring fails", async () => {
+    const failure = new Error("sound model failed to load");
+    const scoreWindows = vi.fn<ScoreWindows>(() => Promise.reject(failure));
+    const transcribe = vi.fn<Transcribe>(() => new Promise<never>(() => {}));
+    const { ports } = fakePorts(decoded(2), { scoreWindows, transcribe });
+    const progress: AudioAnalysisProgress[] = [];
+
+    await expect(
+      analyseAudio({ labels: LABELS }, ports, { onProgress: (p) => progress.push(p) }),
+    ).rejects.toBe(failure);
+
+    const call = transcribe.mock.calls[0]?.[3];
+    expect(call?.signal?.aborted).toBe(true);
+    expect(call?.signal?.reason).toBe(failure);
+    call?.onProgress?.({ done: 50, total: 100, stage: "transcribe" });
+    expect(progress).toEqual([]);
   });
 
   it.each(["decode", "scoreWindows", "transcribe"] as const)(
@@ -229,19 +270,21 @@ describe("analyseAudio abort", () => {
     },
   );
 
-  it("stops listening for abort once a port call settles", async () => {
+  it("stops listening to the caller's signal once the work settles", async () => {
     const controller = new AbortController();
+    const addEventListener = vi.spyOn(controller.signal, "addEventListener");
     const removeEventListener = vi.spyOn(controller.signal, "removeEventListener");
     const { ports } = fakePorts(decoded(2));
 
     await analyseAudio({ labels: LABELS }, ports, { signal: controller.signal });
 
-    expect(removeEventListener).toHaveBeenCalledTimes(3);
+    expect(addEventListener).toHaveBeenCalledTimes(2);
+    expect(removeEventListener.mock.calls).toEqual(addEventListener.mock.calls);
   });
 });
 
 describe("analyseAudio edge cases", () => {
-  it("finishes with the samples before a transcriber transfers them away", async () => {
+  it("keeps scoring the samples when a transcriber transfers its copy away", async () => {
     const audio = decoded(6);
     const transcribe = vi.fn((samples: Float32Array) => {
       const buffer = samples.buffer as ArrayBuffer;
@@ -252,9 +295,41 @@ describe("analyseAudio edge cases", () => {
 
     const track = await analyseAudio({ labels: LABELS }, ports);
 
-    expect(audio.samples.length).toBe(0);
+    expect(audio.samples.length).toBe(6 * SAMPLE_RATE);
     expect(track.durationSeconds).toBe(6);
     expect(track.events).toHaveLength(1);
+  });
+
+  it("scores and transcribes at once, the transcriber on a copy of the samples", async () => {
+    const audio = decoded(4);
+    let finishScoring = (): void => {};
+    let finishTranscribing = (): void => {};
+    const scoreWindows = vi.fn<ScoreWindows>(
+      (windows, _rate, labels) =>
+        new Promise((resolve) => {
+          finishScoring = () => resolve(windows.map(() => labels.map(() => 0)));
+        }),
+    );
+    const transcribe = vi.fn<Transcribe>(
+      () =>
+        new Promise((resolve) => {
+          finishTranscribing = () => resolve([]);
+        }),
+    );
+    const { ports } = fakePorts(audio, { scoreWindows, transcribe });
+
+    const analysing = analyseAudio({ labels: LABELS }, ports);
+    await vi.waitFor(() => {
+      expect(scoreWindows).toHaveBeenCalled();
+      expect(transcribe).toHaveBeenCalled();
+    });
+    finishScoring();
+    finishTranscribing();
+    await analysing;
+
+    const transcribed = transcribe.mock.calls[0]?.[0];
+    expect(transcribed?.buffer).not.toBe(audio.samples.buffer);
+    expect(transcribed).toEqual(audio.samples);
   });
 
   it("skips scoring without labels and speech without a transcriber", async () => {

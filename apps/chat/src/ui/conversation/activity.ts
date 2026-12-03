@@ -1,3 +1,4 @@
+import type { AudioReading } from "../../audio/audioProgress";
 import type { TurnEvent } from "../../chat/agentLoop";
 import { formatTokens } from "../../chat/tokenEstimate";
 import type { ZoomSource } from "../../imageRefs";
@@ -10,6 +11,7 @@ import { lookedLabel, picturesSeen, seenDetails, seenText, type SeenRender } fro
 
 const MAX_LISTED_MOMENTS = 4;
 export const STALL_SECONDS = 90;
+const ELAPSED_AFTER_SECONDS = 3;
 
 export type RequestStart = Extract<TurnEvent, { type: "requestStart" }>;
 
@@ -25,7 +27,11 @@ export function waitingStatus(request: RequestStart, seconds: number): string {
 function waited(seconds: number): string {
   const stalled =
     seconds >= STALL_SECONDS ? " · this is taking unusually long; you can Stop and Retry" : "";
-  return ` · ${seconds}s${stalled}`;
+  return `${elapsed(seconds)}${stalled}`;
+}
+
+function elapsed(seconds: number): string {
+  return ` · ${seconds}s`;
 }
 
 export function lookingStatus(images: number, modelName: string, seconds: number): string {
@@ -34,9 +40,36 @@ export function lookingStatus(images: number, modelName: string, seconds: number
 
 export type TurnStep = AssistantMessage | ToolMessage;
 
+export interface PendingCall {
+  call: ToolCall;
+  startedAt: number;
+  progress?: AudioReading;
+  reportedAt?: number;
+}
+
+// The call whose progress came in last, or else the newest one still running.
+export function shownCall(pending: readonly PendingCall[]): PendingCall | undefined {
+  const reported = pending.filter((entry) => entry.reportedAt !== undefined);
+  const latest = reported.reduce<PendingCall | undefined>(
+    (best, entry) => ((entry.reportedAt ?? 0) >= (best?.reportedAt ?? 0) ? entry : best),
+    undefined,
+  );
+  return latest ?? pending[pending.length - 1];
+}
+
+// A running call's words: its progress when it reports any, and how long it has run after a moment.
+export function pendingStatus({ call, progress }: PendingCall, seconds: number): string {
+  const label = progress?.text ?? describeCall(call);
+  const counted =
+    seconds < ELAPSED_AFTER_SECONDS ? label : `${label.replace(/…$/, "")}${elapsed(seconds)}`;
+  return progress?.left === undefined ? counted : `${counted} · ${progress.left}`;
+}
+
 export interface ActivityRender {
   // False once the turn has ended, so calls that never got a reply read as stopped.
   live: boolean;
+  // The live words of a call still running, or undefined to describe it plainly.
+  pendingText?: (callId: string) => string | undefined;
   thumbnail(ref: ImageRef, messageId: string, index: number): HTMLElement;
   seek(seconds: number): void;
   // Absent where nothing was looked at by another model.
@@ -156,6 +189,9 @@ export function describeCall(call: ToolCall): string {
   if ((call.name === "frame" || call.name === "frames") && moments.length > 0) {
     return `Getting ${moments.length === 1 ? "the frame" : "frames"} at ${listMoments(moments)}…`;
   }
+  if (call.name === "listen" && typeof start === "number" && typeof end === "number") {
+    return `Listening to ${formatSpan(start, end)}…`;
+  }
   if (call.name === "note") return "Taking a note…";
   if (call.name === "zoom") return "Zooming in…";
   if (call.name === "ask") {
@@ -266,8 +302,21 @@ function replyLabel(call: ToolCall, reply: ToolMessage, render: ActivityRender):
   return fallback;
 }
 
-function pendingLabel(call: ToolCall, live: boolean): string {
-  return live ? describeCall(call) : `${describeCall(call).replace(/…$/, "")} (stopped)`;
+function pendingLabel(call: ToolCall, render: ActivityRender): string {
+  if (!render.live) return `${describeCall(call).replace(/…$/, "")} (stopped)`;
+  return render.pendingText?.(call.id) ?? describeCall(call);
+}
+
+// A running call's words change every second, so they are set in place rather than rebuilt.
+export function updatePendingCalls(
+  container: HTMLElement,
+  pendingText: (callId: string) => string | undefined,
+): void {
+  for (const line of container.querySelectorAll<HTMLElement>(".activity-call.is-pending")) {
+    const text = pendingText(line.dataset["callId"] ?? "");
+    const label = line.querySelector(".activity-call-label");
+    if (text !== undefined && label) label.textContent = text;
+  }
 }
 
 function callLine(
@@ -278,10 +327,11 @@ function callLine(
   const line = document.createElement("div");
   line.className = "activity-call";
   line.classList.toggle("is-pending", reply === undefined);
+  line.dataset["callId"] = call.id;
   const label = document.createElement("span");
   label.className = "activity-call-label";
   if (reply) label.append(...replyLabel(call, reply, render));
-  else label.textContent = pendingLabel(call, render.live);
+  else label.textContent = pendingLabel(call, render);
   line.append(label);
   if (reply && reply.images.length > 0) {
     const strip = document.createElement("div");

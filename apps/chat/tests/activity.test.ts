@@ -5,6 +5,7 @@ import {
   answerOf,
   hasActivity,
   lookingStatus,
+  pendingStatus,
   prefacesOf,
   renderActivityBody,
   STALL_SECONDS,
@@ -340,5 +341,25 @@ describe("what another model looked at", () => {
     expect(onLookAgain).toHaveBeenCalledWith("t", described);
     const off = { name: render.seen.name, options: render.seen.options };
     expect(body(steps, { ...render, seen: off }).querySelector(".look-again")).toBeNull();
+  });
+});
+
+describe("pendingStatus", () => {
+  const listen: ToolCall = { id: "c1", name: "listen", arguments: '{"start":0,"end":300}' };
+
+  it("describes a call, and counts its seconds once past three", () => {
+    const pending = { call: listen, startedAt: 0 };
+    expect(pendingStatus(pending, 2)).toBe("Listening to 0:00 to 5:00…");
+    expect(pendingStatus(pending, 3)).toBe("Listening to 0:00 to 5:00 · 3s");
+  });
+
+  it("shows reported progress, with the seconds before the time left", () => {
+    const text = "Listening · Analysing audio · 12%";
+    const progress = { text, left: undefined, fraction: 0.12 };
+    expect(pendingStatus({ call: listen, startedAt: 0, progress }, 1)).toBe(progress.text);
+    const later = { ...progress, left: "about 2 min left" };
+    expect(pendingStatus({ call: listen, startedAt: 0, progress: later }, 20)).toBe(
+      "Listening · Analysing audio · 12% · 20s · about 2 min left",
+    );
   });
 });

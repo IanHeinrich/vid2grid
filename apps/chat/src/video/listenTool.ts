@@ -1,5 +1,5 @@
-import type { AudioAnalysisProgress } from "@vid2grid/core";
 import { isAbortError } from "../abort";
+import type { AudioJobProgress } from "../audio/audioProgress";
 import {
   AudioDecodeError,
   ensureAudio,
@@ -22,10 +22,12 @@ export const MAX_LISTEN_LINES = 150;
 
 export interface ListenContext extends AudioDeps {
   signal?: AbortSignal;
-  onProgress?: (progress: AudioAnalysisProgress) => void;
+  // Called as each listen starts, for a reporter of that call's own analysis.
+  progressFor?: (callId: string, range: AudioSpan) => (progress: AudioJobProgress) => void;
 }
 
 type ListenToolContext = Pick<SheetContext, "file" | "info" | "video"> & {
+  callId: string;
   audio?: ListenContext;
 };
 
@@ -49,9 +51,10 @@ export async function runListen(ctx: ListenToolContext, args: Args): Promise<Too
   const to = Math.min(wanted, from + MAX_LISTEN_SECONDS);
   const range = { startSeconds: from, endSeconds: to };
   const source = { file: ctx.file, fileKey: ctx.video.fileKey, durationSeconds: duration };
+  const onProgress = audio.progressFor?.(ctx.callId, range);
   const options = {
     ...(audio.signal ? { signal: audio.signal } : {}),
-    ...(audio.onProgress ? { onProgress: audio.onProgress } : {}),
+    ...(onProgress ? { onProgress } : {}),
   };
   let heard: VideoAudio;
   try {

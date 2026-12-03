@@ -1,9 +1,5 @@
-import {
-  audioProgressText,
-  ensureAudio,
-  settingsLabels,
-  type AudioDeps,
-} from "../../audio/videoAudio";
+import { audioJobMeter, readingLine } from "../../audio/audioProgress";
+import { ensureAudio, settingsLabels, type AudioDeps } from "../../audio/videoAudio";
 import { errorText } from "../../text";
 import type { ToolContext } from "../../video/tools";
 import type { RunningPass, StudyContext } from "./context";
@@ -37,10 +33,11 @@ export async function listenAlong(
   };
   const source = { file: toolCtx.file, fileKey, durationSeconds: toolCtx.video.durationSeconds };
   note(ctx, fileKey, "Getting the audio ready…");
+  const meter = audioJobMeter();
   try {
     const audio = await ensureAudio(audioDeps(ctx), source, range, {
       signal: controller.signal,
-      onProgress: (progress) => note(ctx, fileKey, audioProgressText(progress)),
+      onProgress: (progress) => note(ctx, fileKey, readingLine(meter.read(progress, Date.now()))),
     });
     note(ctx, fileKey, audio.noAudio ? "The video has no audio track." : "Audio analysed.");
   } catch (error) {

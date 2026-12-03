@@ -10,12 +10,12 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { analyseVideoAudio, createBrowserAudioPorts } from "../src/audio/browserAudio";
 
-const { decodeAudioRange, transcribeInPieces, scoreSoundWindows } = vi.hoisted(() => ({
+const { decodeAudioRange, transcribeInWindows, scoreSoundWindows } = vi.hoisted(() => ({
   decodeAudioRange:
     vi.fn<
       (file: File, start: number, end: number, signal?: AbortSignalLike) => Promise<DecodedAudio>
     >(),
-  transcribeInPieces:
+  transcribeInWindows:
     vi.fn<
       (
         samples: Float32Array,
@@ -36,7 +36,7 @@ const { decodeAudioRange, transcribeInPieces, scoreSoundWindows } = vi.hoisted((
     >(),
 }));
 vi.mock("../src/capture/audioExtraction", () => ({ DECODED_SAMPLE_RATE: 16000, decodeAudioRange }));
-vi.mock("../src/transcribe/transcription", () => ({ transcribeInPieces }));
+vi.mock("../src/transcribe/transcription", () => ({ transcribeInWindows }));
 vi.mock("../src/audio/soundClassification", () => ({ scoreSoundWindows }));
 
 const SAMPLE_RATE = 16000;
@@ -56,8 +56,8 @@ beforeEach(() => {
       sampleRate: SAMPLE_RATE,
     }),
   );
-  transcribeInPieces.mockReset();
-  transcribeInPieces.mockImplementation((samples) => {
+  transcribeInWindows.mockReset();
+  transcribeInWindows.mockImplementation((samples) => {
     detach(samples);
     return Promise.resolve([]);
   });
@@ -87,7 +87,7 @@ describe("createBrowserAudioPorts", () => {
     const onProgress = vi.fn();
     const controller = new AbortController();
     let receivedLength = 0;
-    transcribeInPieces.mockImplementationOnce((samples) => {
+    transcribeInWindows.mockImplementationOnce((samples) => {
       receivedLength = samples.length;
       return Promise.resolve([]);
     });
@@ -97,7 +97,7 @@ describe("createBrowserAudioPorts", () => {
       signal: controller.signal,
     });
 
-    expect(transcribeInPieces).toHaveBeenCalledWith(
+    expect(transcribeInWindows).toHaveBeenCalledWith(
       expect.any(Float32Array),
       SAMPLE_RATE,
       5,
@@ -109,11 +109,11 @@ describe("createBrowserAudioPorts", () => {
 
   it("passes 16 kHz audio to Whisper as it is", async () => {
     const samples = new Float32Array(SAMPLE_RATE);
-    transcribeInPieces.mockResolvedValueOnce([]);
+    transcribeInWindows.mockResolvedValueOnce([]);
 
     await createBrowserAudioPorts(file).transcribe?.(samples, SAMPLE_RATE, 0);
 
-    expect(transcribeInPieces.mock.calls[0]?.[0]).toBe(samples);
+    expect(transcribeInWindows.mock.calls[0]?.[0]).toBe(samples);
   });
 });
 
@@ -123,13 +123,12 @@ describe("analyseVideoAudio", () => {
 
     expect(decodeAudioRange).toHaveBeenCalledWith(file, 0, Number.POSITIVE_INFINITY, undefined);
     expect(track.durationSeconds).toBe(40);
-    expect(transcribeInPieces).toHaveBeenCalledOnce();
+    expect(transcribeInWindows).toHaveBeenCalledOnce();
   });
 
   it("rejects promptly when aborted while the sound model is still loading", async () => {
     const controller = new AbortController();
-    scoreSoundWindows.mockImplementationOnce((_windows, _rate, _labels, call) => {
-      expect(call?.signal).toBe(controller.signal);
+    scoreSoundWindows.mockImplementationOnce(() => {
       setTimeout(() => controller.abort(), 0);
       return new Promise(() => {});
     });
@@ -141,7 +140,9 @@ describe("analyseVideoAudio", () => {
     ).catch((err: unknown) => err);
 
     expect((failure as Error).name).toBe("AbortError");
-    expect(transcribeInPieces).not.toHaveBeenCalled();
+    const scoringSignal = scoreSoundWindows.mock.calls[0]?.[3]?.signal;
+    expect(scoringSignal?.aborted).toBe(true);
+    expect(transcribeInWindows.mock.calls[0]?.[4]).toBe(scoringSignal);
   });
 
   it("hands the signal to the decode and stops waiting on it once aborted", async () => {

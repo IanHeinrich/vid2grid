@@ -107,6 +107,56 @@ async function untilAborted<T>(
   }
 }
 
+// Core has no DOM AbortController, so the two stages share this one.
+class StagesAbort implements AbortSignalLike {
+  aborted = false;
+  reason: unknown = undefined;
+  private readonly listeners = new Set<() => void>();
+
+  addEventListener(_type: "abort", listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  removeEventListener(_type: "abort", listener: () => void): void {
+    this.listeners.delete(listener);
+  }
+
+  abort(reason: unknown): void {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason;
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+// Scoring and transcription run side by side, so either one failing stops the other, and a
+// stopped stage's late progress is dropped.
+async function inLinkedStages<T>(
+  options: AudioAnalysisOptions,
+  run: (stageOptions: AudioAnalysisOptions) => Promise<T>,
+): Promise<T> {
+  const stages = new StagesAbort();
+  const { signal, onProgress } = options;
+  const onCallerAbort = (): void => {
+    if (signal) stages.abort(abortReason(signal));
+  };
+  signal?.addEventListener("abort", onCallerAbort);
+  if (signal?.aborted) onCallerAbort();
+  try {
+    return await run({
+      signal: stages,
+      onProgress: (progress) => {
+        if (!stages.aborted) onProgress?.(progress);
+      },
+    });
+  } catch (err) {
+    stages.abort(err);
+    throw err;
+  } finally {
+    signal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
 function signalOption(options: AudioAnalysisOptions): Pick<PortCallOptions, "signal"> {
   return options.signal ? { signal: options.signal } : {};
 }
@@ -183,8 +233,10 @@ async function transcribeSpeech(
     });
   const call = { onProgress, ...signalOption(options) };
   const transcribe = ports.transcribe.bind(ports);
+  // A transcriber may transfer the samples' buffer away while sound scoring still reads it, so
+  // it gets a copy of its own.
   return untilAborted(
-    () => transcribe(audio.samples, audio.sampleRate, offsetSeconds, call),
+    () => transcribe(audio.samples.slice(), audio.sampleRate, offsetSeconds, call),
     options.signal,
   );
 }
@@ -205,8 +257,11 @@ export async function analyseAudio(
   }
 
   const durationSeconds = audio.samples.length / audio.sampleRate;
-  const events = await detectSoundEvents(audio, request, ports, options, startSeconds);
-  // A transcriber may transfer the samples' buffer away, so it goes last.
-  const speech = await transcribeSpeech(audio, ports, options, startSeconds);
+  const [events, speech] = await inLinkedStages(options, (stageOptions) =>
+    Promise.all([
+      detectSoundEvents(audio, request, ports, stageOptions, startSeconds),
+      transcribeSpeech(audio, ports, stageOptions, startSeconds),
+    ]),
+  );
   return { speech, events, startSeconds, durationSeconds };
 }

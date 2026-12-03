@@ -53,8 +53,8 @@ npm test --workspace apps/web
 - Browsers do not expose a video's frame rate, so sampling is by time. A
   sampling rate above the source's gives duplicate frames.
 - Transcripts are English-focused (`Xenova/whisper-tiny.en`). The first run
-  downloads about 40 MB of model and 20 MB of runtime, which the browser then
-  caches; the video itself is never sent. Without WebGPU it is noticeably
+  downloads about 40 MB of model (about 65 MB where WebGPU is used) and 20 MB
+  of runtime, which the browser then caches; the video itself is never sent. Without WebGPU it is noticeably
   slower. Per-sheet transcripts split speech by time and can cut a sentence
   across two sheets.
 

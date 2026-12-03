@@ -77,7 +77,7 @@ describe("audio ready in advance, cancelled", () => {
     const videos = panel({ audioWanted: () => true, analyseAudio });
     await videos.attach(video("one.mp4", 1));
     await vi.waitFor(() =>
-      expect(els.video.chipMeta.textContent).toBe("1:00 · Listening for sounds… 25%"),
+      expect(els.video.chipMeta.textContent).toBe("1:00 · Audio: listening for sounds · 6%"),
     );
     await videos.attach(video("two.mp4", 2));
     expect(signals[0]?.aborted).toBe(true);
