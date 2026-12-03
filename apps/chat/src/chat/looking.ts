@@ -3,7 +3,7 @@ import { isAbortError } from "../abort";
 import { textRequest, type ModelReply } from "../api/modelCall";
 import { splitThink } from "../api/think";
 import { blobToDataUrl } from "../dataUrl";
-import { imageLabel } from "../imageRefs";
+import { imageLabel, type UploadNames } from "../imageRefs";
 import { errorText, plural } from "../text";
 import type {
   ApiSettings,
@@ -54,6 +54,8 @@ export interface LookRequest {
   question: string;
   // What was said about the same images before.
   earlier?: readonly SeenNote[];
+  // Absent means the uploads go by their file names.
+  names?: UploadNames;
   signal: AbortSignal;
 }
 
@@ -123,14 +125,15 @@ export async function storedImages(
 
 async function imageParts(
   store: Looker["store"],
-  images: readonly ImageRef[],
+  { images, names }: Pick<LookRequest, "images" | "names">,
 ): Promise<ContentPart[]> {
   const parts = await Promise.all(
     images.map(async (image): Promise<ContentPart[]> => {
+      const label = imageLabel(image, names);
       const blob = await store.getImage(image.id);
-      if (blob === undefined) throw new Error(`${imageLabel(image)} is no longer stored.`);
+      if (blob === undefined) throw new Error(`${label} is no longer stored.`);
       return [
-        { type: "text", text: imageLabel(image) },
+        { type: "text", text: label },
         { type: "image_url", image_url: { url: await blobToDataUrl(blob) } },
       ];
     }),
@@ -210,7 +213,7 @@ export async function lookAt(looker: Looker, request: LookRequest): Promise<Seen
   try {
     const texts = [earlierText(request), taskText(request)].filter((text) => text !== "");
     const content: ContentPart[] = [
-      ...(await imageParts(looker.store, images)),
+      ...(await imageParts(looker.store, request)),
       ...texts.map((text): ContentPart => ({ type: "text", text })),
     ];
     const chatRequest = textRequest(

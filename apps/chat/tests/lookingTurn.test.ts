@@ -148,6 +148,15 @@ describe("looking before the writer", () => {
     ]);
   });
 
+  it("names uploads by number to the looking model when the chat hides file names", async () => {
+    const hidden = { ...chat, settings: { ...chat.settings, fileNames: "hidden" as const } };
+    const messages = [user("u", "Who?", { images: [a, c] })];
+    const run = setup(messages, { eyes: [says("A dog.")] }, { chat: hidden });
+    expect(await runTurn(run.deps)).toEqual({ status: "done" });
+    expect(textsOf(run.eyes[0])).toContain("image 1");
+    expect(JSON.stringify(run.eyes[0])).not.toContain("c.png");
+  });
+
   it("sends no pictures to a writer that sees, and ignores its pin limit", async () => {
     const pinned = [a, b].map((image) => ({ ...image, pinned: true }));
     const messages = [user("u", "Who?", { images: pinned, seen: [described(["a", "b"], "Two.")] })];

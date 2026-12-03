@@ -1,8 +1,16 @@
-import { imageLabel, recallName, type SheetSource, type ZoomSource } from "../imageRefs";
+import {
+  imageLabel,
+  recallName,
+  uploadNames,
+  type SheetSource,
+  type UploadNames,
+  type ZoomSource,
+} from "../imageRefs";
 import { clamp } from "../spans";
 import { errorText } from "../text";
 import { formatTimestamp } from "../time";
 import type {
+  FileNames,
   ImageArea,
   ImageRef,
   ImageStore,
@@ -36,6 +44,8 @@ export interface ZoomContext {
   // Present only while the chat's video is loaded.
   sheets?: SheetContext;
   pictures?: PictureTools;
+  // Absent means "sent".
+  fileNames?: FileNames;
 }
 
 interface ZoomRequest {
@@ -45,6 +55,10 @@ interface ZoomRequest {
   notes: string[];
 }
 
+function namesOf(ctx: ZoomContext): UploadNames {
+  return uploadNames(ctx.knownImages?.() ?? [], ctx.fileNames);
+}
+
 export async function runZoom(ctx: ZoomContext, args: Args): Promise<ToolResult> {
   try {
     const request = await zoomRequest(ctx, args);
@@ -52,7 +66,12 @@ export async function runZoom(ctx: ZoomContext, args: Args): Promise<ToolResult>
     const zoomed = await zoomImage(ctx, request.value);
     if ("problem" in zoomed) return failure(zoomed.problem);
     const { ref, notes } = zoomed.value;
-    const lines = [imageLabel(ref), ...request.value.notes, ...notes, imagesFollow(1)];
+    const lines = [
+      imageLabel(ref, namesOf(ctx)),
+      ...request.value.notes,
+      ...notes,
+      imagesFollow(1),
+    ];
     return { text: lines.join("\n"), images: [ref] };
   } catch (error) {
     return failure(`Zooming failed: ${errorText(error)}`);
@@ -70,7 +89,7 @@ async function zoomRequest(ctx: ZoomContext, args: Args): Promise<Parsed<ZoomReq
   if (given(image) === given(args["t"])) return { problem: ONE_TARGET };
   if (!given(image)) return momentRequest(ctx, args, area.value);
   if (typeof image !== "string") return { problem: "image must be an image's name." };
-  const found = findRecalled(ctx.knownImages?.() ?? [], image);
+  const found = findRecalled(ctx.knownImages?.() ?? [], image, namesOf(ctx));
   if ("problem" in found) return found;
   const { ref, notes } = found.value;
   const wanted = await imageRequest(ctx, ref, area.value);
@@ -111,31 +130,35 @@ async function imageRequest(
 
 // Cropped from the original target again, never from the zoomed JPEG.
 function zoomedRequest(
-  { sheets }: ZoomContext,
+  ctx: ZoomContext,
   { name, target, area: outer }: ZoomSource,
   area: ImageArea,
 ): Parsed<ZoomRequest> {
-  if (target.kind === "moment" && target.fileKey !== sheets?.video.fileKey) {
-    return { problem: notLoaded(sheets, name, undefined) };
+  if (target.kind === "moment" && target.fileKey !== ctx.sheets?.video.fileKey) {
+    return { problem: notLoaded(ctx, name, undefined) };
   }
   return request(target, areaWithin(area, outer));
 }
 
 function notLoaded(
-  sheets: SheetContext | undefined,
+  { sheets, fileNames }: ZoomContext,
   name: string,
   video: VideoAttachment | undefined,
 ): string {
-  const from = video?.name ?? (sheets ? "another video" : "a video");
-  return `${name} shows ${from}, which is not loaded, so its frames cannot be captured again. ${loadedNote(sheets, video)}`;
+  const named = fileNames === "hidden" ? undefined : video;
+  const from = named?.name ?? (sheets ? "another video" : "a video");
+  return `${name} shows ${from}, which is not loaded, so its frames cannot be captured again. ${loadedNote(sheets, video, fileNames)}`;
 }
 
-function loadedNote(sheets: SheetContext | undefined, video: VideoAttachment | undefined): string {
+function loadedNote(
+  sheets: SheetContext | undefined,
+  video: VideoAttachment | undefined,
+  fileNames: FileNames | undefined,
+): string {
   if (!sheets) return "The user can load it again.";
   const { name } = sheets.video;
-  return video?.name === name
-    ? "The loaded video is another file of that name."
-    : `The loaded video is ${name}.`;
+  if (video?.name === name) return "The loaded video is another file of that name.";
+  return fileNames === "hidden" ? "Another video is loaded." : `The loaded video is ${name}.`;
 }
 
 async function sheetRequest(
@@ -150,7 +173,7 @@ async function sheetRequest(
   const fileKey = source.fileKey ?? governing?.fileKey;
   if (!sheets || fileKey !== sheets.video.fileKey) {
     const video = governing?.fileKey === fileKey ? governing : undefined;
-    return { problem: notLoaded(sheets, name, video) };
+    return { problem: notLoaded(ctx, name, video) };
   }
   const { frameCount } = source;
   const { width, height } = sheets.info;
@@ -255,7 +278,9 @@ interface OpenedTarget {
 async function openTarget(ctx: ZoomContext, target: ZoomTarget): Promise<Parsed<OpenedTarget>> {
   if (target.kind === "moment") return openMoment(ctx, target);
   const blob = await largestStored(ctx, target.id);
-  if (blob === undefined) return { problem: `${target.name} is no longer stored.` };
+  if (blob === undefined) {
+    return { problem: `${namesOf(ctx)(target.id) ?? target.name} is no longer stored.` };
+  }
   const picture = await (ctx.pictures ?? browserPictures).decode(blob);
   return { value: { picture, shown: target } };
 }

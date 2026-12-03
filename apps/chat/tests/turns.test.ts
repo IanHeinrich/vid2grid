@@ -251,7 +251,7 @@ describe("editing", () => {
   });
 
   it("goes back in the editor when the looking server is gone, then saves on the newest copy", async () => {
-    const settings = { ...blankChat(MODEL, "chat", 1).settings, lookingModelId: "eyes" };
+    const { settings } = blankChat(MODEL, "chat", 1, "eyes", VENICE_BASE_URL);
     const lookingBaseUrl = "http://localhost:5001/v1";
     await seed([{ ...U1, video: VIDEO }, A1], { settings: { ...settings, lookingBaseUrl } });
     const { list } = els.conversation;
@@ -1163,6 +1163,25 @@ describe("tools without a loaded video", () => {
       arguments: JSON.stringify({ names: ["beach.jpg"] }),
     });
     expect(recalled?.images.map((image) => image.id)).toEqual([id]);
+  });
+
+  it("gives recall and ask the chat's hidden file names", async () => {
+    const id = await store.putImage(new Blob(["x"], { type: "image/jpeg" }));
+    const { settings } = blankChat(MODEL, "chat", 1);
+    const looking = { lookingModelId: "eyes", lookingBaseUrl: VENICE_BASE_URL };
+    await seed([], { settings: { ...settings, ...looking, fileNames: "hidden" } });
+    setModels(state, [model(MODEL), model("eyes")]);
+    const message: UserMessage = { ...withPhoto, images: [{ ...photo, id }] };
+    vi.mocked(runTurn).mockResolvedValueOnce({ status: "done" });
+    await turns().run(() => Promise.resolve({ message }));
+    const run = (name: string, args: object) =>
+      lastTurnDeps()?.runTool?.({ id: "c1", name, arguments: JSON.stringify(args) });
+    const recalled = await run("recall", { names: ["image 1"] });
+    expect(recalled?.images.map((image) => image.id)).toEqual([id]);
+    expect((await run("recall", { names: ["beach.jpg"] }))?.images).toEqual([]);
+    const asked = await run("ask", { question: "What is it?", pictures: ["image 1"] });
+    expect(asked?.text).toMatch(/^About image 1:/);
+    expect(JSON.stringify(streamChat.mock.calls)).not.toContain("beach.jpg");
   });
 
   it("refuses to zoom a recalled sheet from an earlier video", async () => {

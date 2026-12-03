@@ -320,6 +320,14 @@ describe("zoom into another video's sheet", () => {
     expect(text).toContain("shows clip.mp4, which is not loaded");
     expect(text).toContain("The user can load it again.");
   });
+
+  it("names neither video when the chat hides file names", async () => {
+    const { ctx } = setup([ref], { videoOfImage: () => OTHER, fileNames: "hidden" });
+    const { text } = await runZoom(ctx, { image: "grid_0001", ...AREA });
+    expect(text).toContain("shows another video, which is not loaded");
+    expect(text).toContain("Another video is loaded.");
+    expect(text).not.toMatch(/dunes|clip/);
+  });
 });
 
 describe("a sheet stamped with its video", () => {
@@ -453,6 +461,37 @@ describe("zoom into an upload", () => {
     known.splice(0, 1, gone);
     await runZoom(ctx, { image: "beach.jpg", ...AREA });
     expect([...decoded.keys()].map((blob) => blob.size)).toEqual([640, 800]);
+  });
+
+  it("calls it by its number when the chat hides file names", async () => {
+    const known: ImageRef[] = [];
+    const { ctx, store } = setup(known, { fileNames: "hidden" });
+    known.push(await upload(store, 640));
+    const { images, text } = await runZoom(ctx, { image: "image 1", ...AREA });
+    expect(text).toBe(
+      [
+        "zoom(image 1, 200, 300, 400, 700): part of image 1, 190 to 410 across and 280 to 720 down, in thousandths",
+        "1 image follows.",
+      ].join("\n"),
+    );
+    known.push(...images);
+    const again = await runZoom(ctx, { image: "zoom(image 1, 200, 300, 400, 700)", ...AREA });
+    expect(again.text).not.toContain("beach");
+    expect((await runZoom(ctx, { image: "beach.jpg", ...AREA })).text).toContain(
+      'No earlier image is named "beach.jpg"',
+    );
+  });
+
+  it("says by its number when it is no longer stored, with file names hidden", async () => {
+    const missing: ImageRef = {
+      id: "gone",
+      pinned: false,
+      source: { kind: "upload", name: "beach.jpg" },
+    };
+    const { ctx } = setup([missing], { fileNames: "hidden" });
+    expect((await runZoom(ctx, { image: "image 1", ...AREA })).text).toBe(
+      "Error: image 1 is no longer stored.",
+    );
   });
 
   it("says when nothing of it is stored any more", async () => {

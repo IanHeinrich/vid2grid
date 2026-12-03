@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageLabel, imageStub, recallName } from "../src/imageRefs";
+import { imageLabel, imageStub, recallName, uploadNames } from "../src/imageRefs";
 import type { ImageRef } from "../src/types";
 import { sheet, overviewSheet, upload } from "./support/requestFixtures";
 
@@ -49,5 +49,59 @@ describe("imageLabel and imageStub", () => {
     const stub = '[image beach.jpg, sent earlier; call recall("beach.jpg") to see it again]';
     expect(imageStub(upload("beach"))).toBe(stub);
     expect(imageStub(upload("beach"), "earlier")).toBe(stub);
+  });
+});
+
+describe("uploadNames", () => {
+  const beach = upload("beach");
+  const dunes = upload("dunes");
+  const zoomed: ImageRef = {
+    id: "z",
+    pinned: false,
+    source: {
+      kind: "zoom",
+      name: "zoom(beach.jpg, 100, 200, 300, 400)",
+      target: { kind: "image", id: "beach", name: "beach.jpg" },
+      area: { left: 90, top: 180, right: 310, bottom: 420 },
+      width: 640,
+      height: 480,
+    },
+  };
+  const known = [sheet("0002"), beach, dunes, beach, zoomed];
+
+  it("keeps file names unless the chat hides them", () => {
+    for (const names of [uploadNames(known, undefined), uploadNames(known, "sent")]) {
+      expect(imageLabel(beach, names)).toBe("image beach.jpg");
+      expect(recallName(beach, names)).toBe("beach.jpg");
+      expect(imageLabel(zoomed, names)).toBe(
+        "zoom(beach.jpg, 100, 200, 300, 400): part of beach.jpg, 90 to 310 across and 180 to 420 down, in thousandths",
+      );
+    }
+  });
+
+  it("numbers uploads in the order the chat first holds them", () => {
+    const names = uploadNames(known, "hidden");
+    expect(imageLabel(beach, names)).toBe("image 1");
+    expect(recallName(beach, names)).toBe("image 1");
+    expect(imageLabel(dunes, names)).toBe("image 2");
+    expect(imageStub(dunes, "earlier", names)).toBe(
+      '[image 2, sent earlier; call recall("image 2") to see it again]',
+    );
+    expect(imageStub(beach, "noVision", names)).toBe(
+      "[image 1. Not attached: this model cannot see images.]",
+    );
+  });
+
+  it("names a zoom of an upload by the upload's number", () => {
+    const names = uploadNames(known, "hidden");
+    expect(recallName(zoomed, names)).toBe("zoom(image 1, 100, 200, 300, 400)");
+    expect(imageLabel(zoomed, names)).toBe(
+      "zoom(image 1, 100, 200, 300, 400): part of image 1, 90 to 310 across and 180 to 420 down, in thousandths",
+    );
+  });
+
+  it("leaves sheets alone", () => {
+    const names = uploadNames(known, "hidden");
+    expect(imageLabel(sheet("0002"), names)).toBe(imageLabel(sheet("0002")));
   });
 });

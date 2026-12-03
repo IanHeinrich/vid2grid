@@ -1,4 +1,4 @@
-import { imagesOf } from "../imageRefs";
+import { imagesOf, uploadNames } from "../imageRefs";
 import type { ChatMessage, ImageRef, SeenNote, ToolMessage, UserMessage } from "../types";
 import type { Turn, TurnLooking } from "./agentLoop";
 import { currentTurn, latestOverview, newestUserMessage } from "./imageSelection";
@@ -74,7 +74,8 @@ async function look(
   const { images } = request;
   turn.deps.onEvent({ type: "lookStart", images: images.length, modelId: looking.model.id });
   turn.imagesSent += images.length;
-  return lookAt(looking, { ...request, signal: lookSignal(turn) });
+  const names = uploadNames(turn.messages.flatMap(imagesOf), turn.chat.settings.fileNames);
+  return lookAt(looking, { ...request, names, signal: lookSignal(turn) });
 }
 
 async function describeNewImages(turn: Turn, id: string): Promise<void> {

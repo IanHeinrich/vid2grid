@@ -50,6 +50,9 @@ export type Thoroughness = "normal" | "thorough" | "exhaustive";
 // What happens to images from before the newest user message: stubs to recall, or sent while they fit.
 export type EarlierImages = "describe" | "send";
 
+// Whether the model is told the video's and pictures' file names, which can hint at what to expect.
+export type FileNames = "sent" | "hidden";
+
 export interface ChatSettings {
   systemPrompt: string;
   voice?: Voice;
@@ -76,6 +79,8 @@ export interface ChatSettings {
   maxRounds?: number;
   // Absent means "describe".
   earlierImages?: EarlierImages;
+  // Absent means "sent".
+  fileNames?: FileNames;
 }
 
 export interface VideoAttachment {

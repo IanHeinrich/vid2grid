@@ -1,4 +1,4 @@
-import { imageLabel, imagesOf, recallName } from "../imageRefs";
+import { imageLabel, imagesOf, recallName, type UploadNames } from "../imageRefs";
 import { plural } from "../text";
 import type { Chat, ChatMessage, ImageRef, SeenNote, ToolMessage, UserMessage } from "../types";
 
@@ -127,38 +127,40 @@ export interface SeenContext {
   // Every image of the conversation, by id, for the names of those an answer is about.
   images: ReadonlyMap<string, ImageRef>;
   canAsk: boolean;
+  // Absent means the uploads go by their file names.
+  names?: UploadNames;
 }
 
 export function imagesById(messages: readonly ChatMessage[]): Map<string, ImageRef> {
   return new Map(messages.flatMap(imagesOf).map((image) => [image.id, image]));
 }
 
-export function notSeenStub(image: ImageRef, canAsk: boolean): string {
+export function notSeenStub(image: ImageRef, canAsk: boolean, names?: UploadNames): string {
   const next = canAsk
-    ? `; call ask with "${recallName(image)}" among its pictures to find out what it shows.`
+    ? `; call ask with "${recallName(image, names)}" among its pictures to find out what it shows.`
     : ".";
-  return `[${imageLabel(image)}. Not looked at yet${next}]`;
+  return `[${imageLabel(image, names)}. Not looked at yet${next}]`;
 }
 
 const APP_NOTE = "Note from the app, not written by the user";
 const APP_NOTE_END = "[End of the app's note.]";
 
-function describedBlock(note: SeenNote, message: PictureMessage): string {
+function describedBlock(note: SeenNote, message: PictureMessage, names?: UploadNames): string {
   const about = new Set(note.imageIds);
   const labels = distinctImages(message.images)
     .filter((image) => about.has(image.id))
-    .map((image) => `[${imageLabel(image)}]`);
+    .map((image) => `[${imageLabel(image, names)}]`);
   const heading = `[${APP_NOTE}: what the looking model saw in the pictures named here.]`;
   return [heading, ...labels, note.text, APP_NOTE_END].join("\n");
 }
 
-function answerBlock(note: SeenNote, { images }: SeenContext): string {
-  const names = note.imageIds.flatMap((id) => {
+function answerBlock(note: SeenNote, { images, names }: SeenContext): string {
+  const named = note.imageIds.flatMap((id) => {
     const image = images.get(id);
-    return image ? [recallName(image)] : [];
+    return image ? [recallName(image, names)] : [];
   });
   const about =
-    names.length > 0 ? names.join(", ") : plural(note.imageIds.length, "earlier picture");
+    named.length > 0 ? named.join(", ") : plural(note.imageIds.length, "earlier picture");
   const heading = `[${APP_NOTE}: the looking model was asked the message above about ${about}, and answered this.]`;
   return [heading, note.text, APP_NOTE_END].join("\n");
 }
@@ -174,8 +176,8 @@ export function seenText(message: PictureMessage, context: SeenContext): string 
       : [];
   const blocks = [
     message.text,
-    ...described.map((note) => describedBlock(note, message)),
-    ...unseenImages(message).map((image) => notSeenStub(image, context.canAsk)),
+    ...described.map((note) => describedBlock(note, message, context.names)),
+    ...unseenImages(message).map((image) => notSeenStub(image, context.canAsk, context.names)),
     ...answered.map((note) => answerBlock(note, context)),
   ];
   return blocks.filter((block) => block !== "").join("\n\n");

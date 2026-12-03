@@ -1,5 +1,5 @@
 import { veniceOptions } from "../api/venice";
-import { imageLabel, imagesOf, imageStub } from "../imageRefs";
+import { imageLabel, imagesOf, imageStub, uploadNames, type UploadNames } from "../imageRefs";
 import type {
   AssistantMessage,
   AudioCoverage,
@@ -102,6 +102,7 @@ interface ImagePlacement {
   holders: ReadonlyMap<string, ChatMessage>;
   // Messages before the current turn, whose images describe mode leaves as stubs.
   earlier: ReadonlySet<string>;
+  names: UploadNames;
   // Present with a looking model on, whose words are sent in place of every image.
   seen?: SeenContext;
 }
@@ -111,15 +112,18 @@ function imageParts(
   input: BuildRequestInput,
   placement: ImagePlacement,
 ): ContentPart[] {
+  const { names } = placement;
   const reason = placement.earlier.has(message.id) ? "earlier" : "imageLimit";
   return message.images.flatMap((image): ContentPart[] => {
-    if (!input.model.vision) return [{ type: "text", text: imageStub(image, "noVision") }];
+    if (!input.model.vision) return [{ type: "text", text: imageStub(image, "noVision", names) }];
     const url = input.dataUrls.get(image.id);
     // A sheet reused from the cache can appear twice; only its latest appearance carries pixels.
     const sendable = input.kept.has(image.id) && placement.holders.get(image.id) === message;
-    if (!sendable || url === undefined) return [{ type: "text", text: imageStub(image, reason) }];
+    if (!sendable || url === undefined) {
+      return [{ type: "text", text: imageStub(image, reason, names) }];
+    }
     return [
-      { type: "text", text: imageLabel(image) },
+      { type: "text", text: imageLabel(image, names) },
       { type: "image_url", image_url: { url } },
     ];
   });
@@ -194,9 +198,9 @@ function mayCallTools(input: BuildRequestInput): boolean {
   return listsTools(input) && !input.finalRound && input.answerNow !== true;
 }
 
-function seenContext(input: BuildRequestInput): SeenContext | undefined {
+function seenContext(input: BuildRequestInput, names: UploadNames): SeenContext | undefined {
   if (lookingModelId(input.chat) === undefined) return undefined;
-  return { images: imagesById(input.messages), canAsk: mayCallTools(input) };
+  return { images: imagesById(input.messages), canAsk: mayCallTools(input), names };
 }
 
 // Pictures are described with or without tools, so a writer that has none is still told so.
@@ -237,12 +241,14 @@ function wireHistory(
   input: BuildRequestInput,
   transcripts: TranscriptTexts,
 ): WireHistory {
-  const earlierImages = input.chat.settings.earlierImages ?? "describe";
-  const seen = seenContext(input);
+  const { earlierImages = "describe", fileNames } = input.chat.settings;
+  const names = uploadNames(input.messages.flatMap(imagesOf), fileNames);
+  const seen = seenContext(input, names);
   const placement: ImagePlacement = {
     ...(seen ? { seen } : {}),
     holders: latestHolders(view.sent),
     earlier: earlierMessageIds(view.sent, earlierImages),
+    names,
   };
   const system = buildSystemPrompt(input.chat, guidanceFor(input, seen));
   const messages: WireMessage[] = system.length > 0 ? [{ role: "system", content: system }] : [];
