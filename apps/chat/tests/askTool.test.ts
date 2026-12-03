@@ -49,6 +49,15 @@ describe("ask", () => {
     });
   });
 
+  it("names uploads by number to the looking model and in the answer, names hidden", async () => {
+    const { ctx, requests } = setup(["A collie."]);
+    const hidden: AskContext = { ...ctx, fileNames: "hidden" };
+    const result = await runAsk(hidden, { question: "Which breed?", pictures: ["image 1"] });
+    expect(textsOf(requests[0])).toContain("image 1");
+    expect(JSON.stringify(requests[0])).not.toContain("b.png");
+    expect(result.text).toBe("About image 1:\nA collie.");
+  });
+
   it("answers about the pictures it can find and says what it cannot", async () => {
     const { ctx } = setup(["A collie."], { store: imageStore(["b"]) });
     const result = await runAsk(ctx, {

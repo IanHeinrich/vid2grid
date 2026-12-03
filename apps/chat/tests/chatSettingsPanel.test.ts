@@ -331,6 +331,40 @@ describe("Earlier images", () => {
   });
 });
 
+describe("Send file names", () => {
+  it("is ticked for a chat that never set it, and saves a change", async () => {
+    const store = await openPersona();
+    const input = els.chatSettings.sendFileNamesInput;
+    expect(input.checked).toBe(true);
+    input.checked = false;
+    input.dispatchEvent(new Event("change"));
+    await vi.waitFor(async () =>
+      expect((await store.getChat("chat"))?.settings.fileNames).toBe("hidden"),
+    );
+    input.checked = true;
+    input.dispatchEvent(new Event("change"));
+    await vi.waitFor(async () =>
+      expect((await store.getChat("chat"))?.settings.fileNames).toBe("sent"),
+    );
+  });
+
+  it("shows a chat's hidden file names unticked", async () => {
+    await openPersona({ fileNames: "hidden" });
+    expect(els.chatSettings.sendFileNamesInput.checked).toBe(false);
+  });
+
+  it("leaves the field unset when the default is picked", async () => {
+    const store = await openPersona();
+    const panel = els.chatSettings;
+    panel.sendFileNamesInput.dispatchEvent(new Event("change"));
+    type(panel.systemPromptInput, "After");
+    await vi.waitFor(async () =>
+      expect((await store.getChat("chat"))?.settings.systemPrompt).toBe("After"),
+    );
+    expect(state.currentChat?.settings).not.toHaveProperty("fileNames");
+  });
+});
+
 describe("Character names", () => {
   it("starts folded for a chat without names", async () => {
     await openPersona();

@@ -701,6 +701,20 @@
                 <option value="send">Keep sending them, up to the image limit</option>
               </select>
             </label>
+            <div class="field">
+              <label class="checkbox-field">
+                <input
+                  id="sendFileNamesInput"
+                  type="checkbox"
+                  aria-describedby="sendFileNamesHint"
+                />
+                <span>Send file names to the model</span>
+              </label>
+              <span id="sendFileNamesHint" class="muted small">
+                Off: the model sees the video and pictures without their file names, which can hint
+                at what to expect. Applies from now on, not to what was already sent.
+              </span>
+            </div>
             <label class="field">
               <span>Sheet resolution</span>
               <select id="sheetResolutionSelect">

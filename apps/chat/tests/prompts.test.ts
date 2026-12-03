@@ -34,6 +34,18 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt(videoChat, "")).toContain("Attached video: beach.mp4");
   });
 
+  it("leaves out the video's file name when the chat hides file names", () => {
+    const hidden = {
+      ...videoChat,
+      settings: { ...videoChat.settings, fileNames: "hidden" as const },
+    };
+    const prompt = buildSystemPrompt(hidden, "Use look.");
+    expect(prompt).toContain("Attached video: 2:05 long, 1920x1080.");
+    expect(prompt).not.toContain("beach");
+    const sent = { ...videoChat, settings: { ...videoChat.settings, fileNames: "sent" as const } };
+    expect(buildSystemPrompt(sent, "Use look.")).toBe(buildSystemPrompt(videoChat, "Use look."));
+  });
+
   it("swaps the answer style for the chat's voice and keeps the tool guidance", () => {
     const voiced = (voice: "character" | "narrator") =>
       buildSystemPrompt({ ...videoChat, settings: { ...videoChat.settings, voice } }, "Use look.");

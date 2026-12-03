@@ -223,7 +223,11 @@ The Chat settings drawer in a chat's header has two tabs.
   prose). Save a setup as a named persona, then reuse, update or delete it.
   Personas are kept in localStorage and shared by all chats.
 - **Model.** The chat's model, its looking model, temperature, reasoning effort, what happens to
-  earlier images, sheet resolution and maximum rounds per reply.
+  earlier images, whether file names are sent, sheet resolution and maximum rounds per reply.
+  With **Send file names to the model** off, the model sees the video without its file name and
+  each attached picture as "image 1", "image 2" and so on, since a name such as
+  `funny_fail.mp4` can steer what it thinks it sees. The setting applies from then on and does not
+  change what the model was already sent. Turning it back on sends the real names again.
 
 ## Knowledge
 

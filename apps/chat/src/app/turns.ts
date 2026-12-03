@@ -38,6 +38,7 @@ import type {
   AudioCoverage,
   Chat,
   ChatMessage,
+  ChatSettings,
   ChatStore,
   ModelInfo,
   RunTool,
@@ -368,8 +369,13 @@ function turnTools(ctx: TurnsContext, input: TurnToolsInput): TurnTools {
     ...(toolCtx ? { sheets: { ...toolCtx, resolution, maxImages, signal } } : {}),
     ...(heard.on && heard.listen ? { audio: heard.listen } : {}),
     ...(ask ? { ask } : {}),
+    ...fileNamesOf(chat),
   });
   return { tools, toolGuidance: guidance, runTool };
+}
+
+function fileNamesOf({ settings }: Chat): Pick<ChatSettings, "fileNames"> {
+  return settings.fileNames ? { fileNames: settings.fileNames } : {};
 }
 
 function answerNotice(outcome: TurnOutcome): string | undefined {
@@ -485,7 +491,7 @@ async function runChatTurn(
   // Kept here rather than read from state, so recall still finds images if the user switches chats.
   const known: ChatMessage[] = [...state.messages];
   const cutShort = AbortSignal.any([signal, answerNow]);
-  const ask = looker && { looker, messages: () => known, signal: cutShort };
+  const ask = looker && { looker, messages: () => known, signal: cutShort, ...fileNamesOf(chat) };
   const toolParts = { chat, model, resolution, toolCtx, heard, ask };
   const turnDeps: TurnDeps = {
     chat,

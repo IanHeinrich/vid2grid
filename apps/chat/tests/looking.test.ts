@@ -9,6 +9,7 @@ import {
   MAX_ANSWER_CHARS,
   type LookRequest,
 } from "../src/chat/looking";
+import { uploadNames } from "../src/imageRefs";
 import type { ChatRequest, ImageRef, StreamChat } from "../src/types";
 import { model, upload } from "./support/factories";
 import {
@@ -50,6 +51,14 @@ describe("lookAt", () => {
       "image b.png",
       "Describe these 2 pictures. Pay attention to what this asks: Who is there?",
     ]);
+  });
+
+  it("labels an upload by the name the chat shows it by", async () => {
+    const requests: ChatRequest[] = [];
+    const names = uploadNames([upload("b")], "hidden");
+    await lookAt(looker(["A dog."], requests), request({ images: [upload("b")], names }));
+    expect(textsOf(requests[0])).toContain("image 1");
+    expect(JSON.stringify(requests[0])).not.toContain("b.png");
   });
 
   it("keeps what the server says was used", async () => {

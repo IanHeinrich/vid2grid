@@ -27,7 +27,14 @@ import { withEffort } from "../../chat/thoroughness";
 import type { AppElements } from "../../dom";
 import { updateChat, type AppState } from "../../state";
 import { errorText } from "../../text";
-import type { Chat, ChatSettings, ChatStore, EarlierImages, ModelInfo } from "../../types";
+import type {
+  Chat,
+  ChatSettings,
+  ChatStore,
+  EarlierImages,
+  FileNames,
+  ModelInfo,
+} from "../../types";
 import { resolveSheetResolution } from "../../video/resolution";
 import { createModelPicker, type ModelPicker } from "../modelPicker/modelPicker";
 import {
@@ -71,6 +78,7 @@ interface ChatSettingsContext {
 
 const EARLIER_IMAGES: readonly EarlierImages[] = ["describe", "send"];
 const DEFAULT_EARLIER_IMAGES: EarlierImages = "describe";
+const DEFAULT_FILE_NAMES: FileNames = "sent";
 
 type Change = (ctx: ChatSettingsContext, settings: ChatSettings) => ChatSettings;
 
@@ -141,6 +149,10 @@ export function initChatSettings(
   panel.earlierImagesSelect.addEventListener("change", () => {
     const earlierImages = EARLIER_IMAGES.find((known) => known === panel.earlierImagesSelect.value);
     if (earlierImages) change(ctx, (settings) => withEarlierImages(settings, earlierImages));
+  });
+  panel.sendFileNamesInput.addEventListener("change", () => {
+    const fileNames = panel.sendFileNamesInput.checked ? "sent" : "hidden";
+    change(ctx, (settings) => withFileNames(settings, fileNames));
   });
   panel.sheetResolutionSelect.addEventListener("change", () => {
     const { value } = panel.sheetResolutionSelect;
@@ -286,6 +298,11 @@ function withEarlierImages(settings: ChatSettings, earlierImages: EarlierImages)
   return { ...settings, earlierImages };
 }
 
+function withFileNames(settings: ChatSettings, fileNames: FileNames): ChatSettings {
+  if (settings.fileNames === undefined && fileNames === DEFAULT_FILE_NAMES) return settings;
+  return { ...settings, fileNames };
+}
+
 function withModel(
   ctx: ChatSettingsContext,
   settings: ChatSettings,
@@ -346,6 +363,7 @@ function render(ctx: ChatSettingsContext): void {
   );
   panel.reasoningEffortSelect.value = settings.reasoningEffort ?? "";
   panel.earlierImagesSelect.value = settings.earlierImages ?? DEFAULT_EARLIER_IMAGES;
+  panel.sendFileNamesInput.checked = (settings.fileNames ?? DEFAULT_FILE_NAMES) === "sent";
   const own = resolveModel(ctx.state, settings.modelId);
   renderSheetResolution(panel, settings, pictureModel(ctx.state, chat, own));
 }

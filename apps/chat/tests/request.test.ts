@@ -454,6 +454,31 @@ describe("buildRequest messages", () => {
     ]);
   });
 
+  it("numbers uploads in place of their file names when the chat hides them", () => {
+    const settings = { ...videoChat.settings, fileNames: "hidden" as const };
+    const chat = { ...videoChat, settings, sceneLog: [] };
+    const messages = [
+      user("u1", "compare", [upload("a"), upload("b")]),
+      assistant("a1", "", ["c1"]),
+      tool("t1", "c1", [upload("a")]),
+    ];
+    const request = buildRequest(
+      input({ chat, messages, kept: new Set(["b"]), dataUrls: new Map([["b", "data:b"]]) }),
+    );
+    const sent = JSON.stringify(request.messages);
+    expect(sent).not.toMatch(/a\.jpg|b\.jpg|beach/);
+    expect(request.messages[0]?.content).toContain("Attached video: 2:05 long, 1920x1080.");
+    expect(request.messages[1]).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "compare" },
+        { type: "text", text: '[image 1, sent earlier; call recall("image 1") to see it again]' },
+        { type: "text", text: "image 2" },
+        { type: "image_url", image_url: { url: "data:b" } },
+      ],
+    });
+  });
+
   it("sends a Keep going continuation as plain user text", () => {
     const keepGoing: UserMessage = { ...user("u2", "Keep going."), continuation: true };
     const request = buildRequest(input({ messages: [user("u1", "hi"), keepGoing] }));
@@ -737,6 +762,14 @@ describe("with a looking model", () => {
       content:
         "Look.\n\n[Note from the app, not written by the user: what the looking model saw in the pictures named here.]\n[image a.jpg]\nA dog.\n[End of the app's note.]",
     });
+  });
+
+  it("names the described pictures by number when the chat hides file names", () => {
+    const chat = { ...looking, settings: { ...looking.settings, fileNames: "hidden" as const } };
+    const request = buildRequest(input({ chat, messages: [looked], ...sendable }));
+    const content = request.messages.at(-1)?.content;
+    expect(content).toContain("[image 1]\nA dog.");
+    expect(content).not.toContain("a.jpg");
   });
 
   it("sends the same in later turns and in both earlier image modes", () => {

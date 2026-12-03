@@ -3,8 +3,10 @@ import type {
   AudioCoverage,
   Chat,
   ChatSettings,
+  FileNames,
   SceneNote,
   Thoroughness,
+  VideoAttachment,
   VideoCast,
   VideoReferences,
   VideoTimeline,
@@ -135,6 +137,11 @@ function castSection(cast: VideoCast): string {
   return ["Cast:", ...lines].join("\n");
 }
 
+function videoLine(video: VideoAttachment, fileNames: FileNames | undefined): string {
+  const named = fileNames === "hidden" ? "" : `${video.name}, `;
+  return `Attached video: ${named}${formatTimestamp(video.durationSeconds)} long, ${video.width}x${video.height}.`;
+}
+
 // Kept identical across a chat's requests so the server's prompt cache can reuse it.
 export function buildSystemPrompt(chat: Chat, toolGuidance: string): string {
   const { settings, video } = chat;
@@ -142,7 +149,7 @@ export function buildSystemPrompt(chat: Chat, toolGuidance: string): string {
   if (video) {
     sections.push(
       answerStyle(settings.voice, effectiveVideoReferences(settings)),
-      `Attached video: ${video.name}, ${formatTimestamp(video.durationSeconds)} long, ${video.width}x${video.height}.`,
+      videoLine(video, settings.fileNames),
     );
   }
   return sections.filter((section) => section.length > 0).join("\n\n");

@@ -184,6 +184,7 @@ function queryChatSettings() {
     reasoningEffortField: byId("reasoningEffortField", HTMLElement),
     reasoningEffortSelect: byId("reasoningEffortSelect", HTMLSelectElement),
     earlierImagesSelect: byId("earlierImagesSelect", HTMLSelectElement),
+    sendFileNamesInput: byId("sendFileNamesInput", HTMLInputElement),
     sheetResolutionSelect: byId("sheetResolutionSelect", HTMLSelectElement),
     maxRoundsInput: byId("maxRoundsInput", HTMLInputElement),
     sheetResolutionAuto: byId("sheetResolutionAuto", HTMLOptionElement),
