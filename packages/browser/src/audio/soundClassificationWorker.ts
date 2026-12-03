@@ -5,6 +5,7 @@ import {
   AutoTokenizer,
   ClapAudioModelWithProjection,
   ClapTextModelWithProjection,
+  cat,
   type PreTrainedModel,
   type PreTrainedTokenizer,
   type Processor,
@@ -13,6 +14,7 @@ import {
 import type { LabelWordings, PortProgress } from "@vid2grid/core";
 import { modelDownloadProgress } from "../shared/modelDownloadProgress";
 import { serveWorkerRequests } from "../shared/serveWorkerRequests";
+import { modelPreferringWebGpu } from "../shared/webGpu";
 import { clapPrompt } from "./clapPrompt";
 import { meanDirection, similarityLogits, unitVector } from "./similarity";
 
@@ -30,32 +32,35 @@ interface ClapModels {
   tokenizer: PreTrainedTokenizer;
   textModel: PreTrainedModel;
   processor: Processor;
-  audioModel: PreTrainedModel;
 }
 
 const reportProgress = serveWorkerRequests<SoundScoreRequest, PortProgress, number[][]>(
   scoreWindows,
 );
 
+const progress_callback = modelDownloadProgress((percent) =>
+  reportProgress({ done: percent, total: PERCENT_TOTAL }),
+);
 let modelsPromise: Promise<ClapModels> | null = null;
 const wordingEmbeddings = new Map<string, Float32Array>();
 
+// Only the audio model runs per window; the fp32 text model is 500 MB and runs once per wording,
+// so it stays on WASM.
+const audioModel = modelPreferringWebGpu((onWebGpu) =>
+  ClapAudioModelWithProjection.from_pretrained(MODEL_ID, {
+    progress_callback,
+    ...(onWebGpu ? { device: "webgpu", dtype: "fp32" } : {}),
+  }),
+);
+
 function getModels(): Promise<ClapModels> {
   if (!modelsPromise) {
-    const progress_callback = modelDownloadProgress((percent) =>
-      reportProgress({ done: percent, total: PERCENT_TOTAL }),
-    );
     modelsPromise = Promise.all([
       AutoTokenizer.from_pretrained(MODEL_ID, { progress_callback }),
       ClapTextModelWithProjection.from_pretrained(MODEL_ID, { progress_callback }),
       AutoProcessor.from_pretrained(MODEL_ID, { progress_callback }),
-      ClapAudioModelWithProjection.from_pretrained(MODEL_ID, { progress_callback }),
-    ]).then(([tokenizer, textModel, processor, audioModel]) => ({
-      tokenizer,
-      textModel,
-      processor,
-      audioModel,
-    }));
+      audioModel.load(),
+    ]).then(([tokenizer, textModel, processor]) => ({ tokenizer, textModel, processor }));
   }
   return modelsPromise;
 }
@@ -94,21 +99,31 @@ async function labelEmbeddings(
   );
 }
 
-async function audioEmbedding(models: ClapModels, window: Float32Array): Promise<Float32Array> {
-  const audioInputs: unknown = await models.processor(window);
-  const { audio_embeds } = (await models.audioModel(audioInputs)) as { audio_embeds: Tensor };
-  const [embedding] = tensorRows(audio_embeds);
-  if (!embedding) throw new Error("CLAP returned no audio embedding");
-  return embedding;
+// The processor takes one clip at a time; each comes back as a batch of one, [1, 1, frames, mels].
+async function audioEmbeddings(
+  models: ClapModels,
+  windows: Float32Array[],
+): Promise<Float32Array[]> {
+  if (windows.length === 0) return [];
+  const features: Tensor[] = [];
+  for (const window of windows) {
+    const { input_features } = (await models.processor(window)) as { input_features: Tensor };
+    features.push(input_features);
+  }
+  const batch = { input_features: cat(features, 0) };
+  const { audio_embeds } = await audioModel.run(
+    async (model) => (await model(batch)) as { audio_embeds: Tensor },
+  );
+  const embeddings = tensorRows(audio_embeds);
+  if (embeddings.length !== windows.length) {
+    throw new Error("CLAP returned a different number of audio embeddings than windows");
+  }
+  return embeddings;
 }
 
 async function scoreWindows({ labels, windows }: SoundScoreRequest): Promise<number[][]> {
   const models = await getModels();
   const labelVectors = await labelEmbeddings(models, labels);
-  const logits: number[][] = [];
-  for (const window of windows) {
-    const embedding = await audioEmbedding(models, window);
-    logits.push(similarityLogits(embedding, labelVectors, CLAP_LOGIT_SCALE));
-  }
-  return logits;
+  const embeddings = await audioEmbeddings(models, windows);
+  return embeddings.map((embedding) => similarityLogits(embedding, labelVectors, CLAP_LOGIT_SCALE));
 }

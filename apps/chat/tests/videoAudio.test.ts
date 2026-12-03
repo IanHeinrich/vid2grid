@@ -5,7 +5,6 @@ import {
   AUDIO_PIECE_SECONDS,
   AudioDecodeError,
   audioCoverage,
-  audioProgressText,
   cachedAudioCoverage,
   describeAudioCoverage,
   ensureAudio,
@@ -18,6 +17,7 @@ import {
   type AudioLabels,
   type AudioSource,
 } from "../src/audio/videoAudio";
+import type { AudioJobProgress } from "../src/audio/audioProgress";
 import { createMemoryStore } from "../src/chat/store";
 import type { VideoAudio } from "../src/types";
 
@@ -129,17 +129,16 @@ describe("ensureAudio pieces", () => {
 });
 
 describe("ensureAudio signal", () => {
-  it("passes the signal and progress callback to the analysis", async () => {
+  it("passes the signal to the analysis", async () => {
     const { deps, analyse } = setup();
     const controller = new AbortController();
-    const onProgress = vi.fn();
     await ensureAudio(
       deps,
       source(),
       { startSeconds: 0, endSeconds: 10 },
-      { signal: controller.signal, onProgress },
+      { signal: controller.signal, onProgress: vi.fn() },
     );
-    expect(analyse.mock.calls[0]?.[3]).toEqual({ signal: controller.signal, onProgress });
+    expect(analyse.mock.calls[0]?.[3].signal).toBe(controller.signal);
   });
 
   it("keeps the pieces finished before a stop, and analyses nothing after it", async () => {
@@ -392,13 +391,45 @@ describe("audio coverage", () => {
   });
 });
 
-describe("helpers", () => {
-  it("words analysis progress", () => {
-    expect(audioProgressText({ stage: "speech", done: 1, total: 4 })).toBe(
-      "Transcribing speech… 25%",
-    );
-    expect(audioProgressText({ stage: "sound-model", done: 0, total: 0 })).toBe(
-      "Loading the sound model…",
-    );
+describe("ensureAudio progress", () => {
+  it("reports each piece's place in the whole job, never going back", async () => {
+    const { deps, analyse } = setup();
+    analyse.mockImplementation((_file, request, speech, options) => {
+      options.onProgress?.({ stage: "sounds", done: 1, total: 2 });
+      options.onProgress?.({ stage: "speech", done: 1, total: 2 });
+      options.onProgress?.({ stage: "sounds", done: 0, total: 2 });
+      options.onProgress?.({ stage: "speech", done: 2, total: 2 });
+      options.onProgress?.({ stage: "sounds", done: 2, total: 2 });
+      return Promise.resolve(trackFor(request, speech));
+    });
+    const onProgress = vi.fn<(progress: AudioJobProgress) => void>();
+    await ensureAudio(deps, source(600), { startSeconds: 0, endSeconds: 600 }, { onProgress });
+    const fractions = onProgress.mock.calls.map(([progress]) => progress.fraction);
+    expect(fractions).toEqual([0.0625, 0.25, 0.25, 0.375, 0.5, 0.5625, 0.75, 0.75, 0.875, 1]);
+  });
+
+  it("weighs each piece by its length", async () => {
+    const { deps, analyse } = setup();
+    analyse.mockImplementation((_file, request, speech, options) => {
+      options.onProgress?.({ stage: "sounds", done: 1, total: 1 });
+      options.onProgress?.({ stage: "speech", done: 1, total: 1 });
+      return Promise.resolve(trackFor(request, speech));
+    });
+    const onProgress = vi.fn<(progress: AudioJobProgress) => void>();
+    await ensureAudio(deps, source(320), { startSeconds: 0, endSeconds: 320 }, { onProgress });
+    const fractions = onProgress.mock.calls.map(([progress]) => progress.fraction);
+    expect(fractions).toEqual([0.234375, 0.9375, 0.953125, 1]);
+  });
+
+  it("gives speech the whole piece when there are no sound labels", async () => {
+    const { deps, analyse } = setup({ labels: [], backgroundLabels: [] });
+    analyse.mockImplementation((_file, request, speech, options) => {
+      options.onProgress?.({ stage: "speech", done: 1, total: 2 });
+      options.onProgress?.({ stage: "speech", done: 2, total: 2 });
+      return Promise.resolve(trackFor(request, speech));
+    });
+    const onProgress = vi.fn<(progress: AudioJobProgress) => void>();
+    await ensureAudio(deps, source(300), { startSeconds: 0, endSeconds: 300 }, { onProgress });
+    expect(onProgress.mock.calls.map(([progress]) => progress.fraction)).toEqual([0.5, 1]);
   });
 });

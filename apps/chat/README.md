@@ -350,6 +350,9 @@ and seeking the player work on the current video.
 - **Audio** is a toggle in the message box and an "Include audio" checkbox in
   the study dialog. The audio is analysed on your computer, in pieces of five
   minutes, and the result is stored per video, so a stretch is analysed once.
+  With WebGPU on a recent graphics card a five minute piece takes about 20
+  seconds; on the processor alone, more like a minute and a half. While it runs, the listen step shows a bar, the percent
+  done and an estimate of the time left.
   Speech is transcribed and a sound classifier labels other sounds, so only
   the resulting text goes to the API. The sounds to listen for are an editable
   list under Audio labels in Settings, one label per line. A line is either a

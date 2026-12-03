@@ -1,9 +1,10 @@
+import type { AudioReading } from "../../audio/audioProgress";
 import type { TurnEvent } from "../../chat/agentLoop";
 import type { AppElements } from "../../dom";
 import { withSeen } from "../../chat/seen";
 import { formatTimestamp } from "../../time";
 import type { ChatMessage, VideoAttachment } from "../../types";
-import { answerOf, describeCall, lookingStatus, waitingStatus } from "./activity";
+import { answerOf, lookingStatus, pendingStatus, shownCall, waitingStatus } from "./activity";
 import { smallButton } from "../shared/buttons";
 import {
   dispose,
@@ -34,6 +35,7 @@ export interface Conversation {
   // All are shown before focus moves, so it never lands on one about to be replaced.
   showAll(messages: readonly ChatMessage[]): void;
   apply(event: TurnEvent): void;
+  showToolProgress(callId: string, reading: AudioReading): void;
   showError(text: string): void;
   endTurn(): void;
   clearErrors(): void;
@@ -102,6 +104,7 @@ export function initConversation(
     show: (message) => showAll(ctx, [message]),
     showAll: (messages) => showAll(ctx, messages),
     apply: (event) => applyEvent(ctx, event),
+    showToolProgress: (callId, reading) => showToolProgress(ctx, callId, reading),
     showError: (text) => showError(ctx, text),
     endTurn: () => endTurn(ctx),
     clearErrors: () => clearErrors(ctx),
@@ -204,16 +207,39 @@ function lastTurn(ctx: ConversationContext): TurnView {
   return ctx.turns[ctx.turns.length - 1] ?? createTurn(ctx, undefined, undefined);
 }
 
-function startWaiting(ctx: ConversationContext, status: (seconds: number) => string): void {
+function startWaiting(
+  ctx: ConversationContext,
+  status: (seconds: number) => string,
+  startedAt = Date.now(),
+): void {
   stopWaiting(ctx);
   const turn = lastTurn(ctx);
-  const startedAt = Date.now();
   const show = () => {
     turn.live = status(Math.floor((Date.now() - startedAt) / 1000));
     renderActivity(ctx, turn);
   };
   show();
-  ctx.waiting = { turn, timer: setInterval(show, 1000) };
+  ctx.waiting = { turn, timer: setInterval(show, 1000), refresh: show };
+}
+
+// The row names one running call, timed from that call's own start.
+function watchCalls(ctx: ConversationContext, turn: TurnView): void {
+  const shown = shownCall(turn.pendingCalls);
+  if (shown) startWaiting(ctx, (seconds) => pendingStatus(shown, seconds), shown.startedAt);
+  else turn.live = THINKING;
+}
+
+function showToolProgress(ctx: ConversationContext, callId: string, reading: AudioReading): void {
+  const turn = ctx.turns[ctx.turns.length - 1];
+  const pending = turn?.pendingCalls.find(({ call }) => call.id === callId);
+  if (!turn || !pending) return;
+  const before = shownCall(turn.pendingCalls);
+  pending.progress = reading;
+  pending.reportedAt = Date.now();
+  const watching = ctx.waiting?.turn === turn && !ctx.looking;
+  if (watching && shownCall(turn.pendingCalls) !== before) watchCalls(ctx, turn);
+  else if (watching) ctx.waiting?.refresh();
+  else renderActivity(ctx, turn);
 }
 
 function startLooking(ctx: ConversationContext, images: number, modelId: string): void {
@@ -254,16 +280,16 @@ function applyEvent(ctx: ConversationContext, event: TurnEvent): void {
     }
     case "toolStart": {
       const turn = lastTurn(ctx);
-      turn.pendingCalls.push(event.call);
-      turn.live = describeCall(event.call);
+      turn.pendingCalls.push({ call: event.call, startedAt: Date.now() });
+      watchCalls(ctx, turn);
       renderTurn(ctx, turn);
       break;
     }
     case "toolDone": {
       const turn = ctx.turnOf.get(event.message.id) ?? lastTurn(ctx);
-      turn.pendingCalls = turn.pendingCalls.filter((call) => call.id !== event.message.toolCallId);
-      const stillRunning = turn.pendingCalls[turn.pendingCalls.length - 1];
-      turn.live = stillRunning ? describeCall(stillRunning) : THINKING;
+      const { toolCallId } = event.message;
+      turn.pendingCalls = turn.pendingCalls.filter(({ call }) => call.id !== toolCallId);
+      watchCalls(ctx, turn);
       showMessage(ctx, event.message);
       break;
     }
@@ -309,7 +335,7 @@ function afterStreamedChange(ctx: ConversationContext): void {
 function reportThinking(ctx: ConversationContext): void {
   const turn = ctx.turns[ctx.turns.length - 1];
   const step = turn && turn.live !== null ? streamingStep(turn) : undefined;
-  const asking = turn?.pendingCalls.some((call) => call.name === "ask") === true;
+  const asking = turn?.pendingCalls.some(({ call }) => call.name === "ask") === true;
   const thinking =
     ctx.looking ||
     asking ||

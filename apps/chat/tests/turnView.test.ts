@@ -191,7 +191,7 @@ describe("live activity", () => {
     conversation.apply({ type: "toolDone", message: tool("t1", "c1", []) });
     expect(summary()).toBe("Looking at 0:10.0 to 0:15.0…");
     conversation.apply({ type: "toolDone", message: tool("t3", "c3", []) });
-    expect(summary()).toBe("Running listen…");
+    expect(summary()).toBe("Listening to 0:00 to 0:30…");
     conversation.apply({ type: "toolDone", message: tool("t2", "c2", []) });
     expect(summary()).toBe("Thinking…");
   });
@@ -208,6 +208,93 @@ describe("live activity", () => {
     expect(summary()).toBe("Looking at 0:36.0 to 0:39.0…");
     conversation.endTurn();
     expect(summary()).toBe("1 look");
+  });
+});
+
+describe("running calls", () => {
+  const summary = () => list().querySelector(".activity-summary")?.textContent;
+  const bar = () => list().querySelector<HTMLProgressElement>(".activity-progress");
+  const listen = { id: "c1", name: "listen", arguments: '{"start":0,"end":600}' };
+  const frames = (id: string) => ({ id, name: "frames", arguments: '{"times":[10]}' });
+  const reading = (text: string) => ({ text, left: undefined, fraction: 0.05 });
+
+  function start(calls: { id: string; name: string; arguments: string }[]) {
+    const conversation = initConversation(els, deps());
+    conversation.show(user("u1", "Go"));
+    conversation.apply({ type: "assistantStart", message: assistant("a1", "") });
+    conversation.apply({
+      type: "assistantDone",
+      message: assistant("a1", "", { toolCalls: calls }),
+    });
+    for (const call of calls) conversation.apply({ type: "toolStart", call });
+    return conversation;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("counts the seconds a call has run once it passes three", () => {
+    start([look("c1", 36, 39)]);
+    expect(summary()).toBe("Looking at 0:36.0 to 0:39.0…");
+    vi.advanceTimersByTime(2_000);
+    expect(summary()).toBe("Looking at 0:36.0 to 0:39.0…");
+    vi.advanceTimersByTime(10_000);
+    expect(summary()).toBe("Looking at 0:36.0 to 0:39.0 · 12s");
+    expect(bar()?.hidden).toBe(true);
+  });
+
+  it("shows a listen call's progress and time left, with a bar, in the row and its line", () => {
+    setShowThinking(true);
+    const conversation = start([listen]);
+    expect(summary()).toBe("Listening to 0:00 to 10:00…");
+    conversation.showToolProgress("c1", {
+      text: "Listening to 0:00 to 10:00 · Transcribing speech · 43%",
+      left: "about 1 min left",
+      fraction: 0.43,
+    });
+    const shown = "Listening to 0:00 to 10:00 · Transcribing speech · 43% · about 1 min left";
+    expect(summary()).toBe(shown);
+    expect(bar()?.hidden).toBe(false);
+    expect(bar()?.value).toBeCloseTo(0.43);
+    expect(bar()?.getAttribute("aria-hidden")).toBe("true");
+    const line = () => list().querySelector(".activity-call.is-pending .activity-call-label");
+    expect(line()?.textContent).toBe(shown);
+    vi.advanceTimersByTime(5_000);
+    expect(line()?.textContent).toBe(
+      "Listening to 0:00 to 10:00 · Transcribing speech · 43% · 5s · about 1 min left",
+    );
+    conversation.apply({ type: "toolDone", message: tool("t1", "c1", []) });
+    expect(summary()).toBe("Thinking…");
+    expect(bar()?.hidden).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shows the listen call that reports, even while a later call runs", () => {
+    const conversation = start([listen, frames("c2")]);
+    expect(summary()).toBe("Getting the frame at 0:10…");
+    const text = "Listening to 0:00 to 10:00 · Analysing audio · 5%";
+    conversation.showToolProgress("c1", reading(text));
+    expect(summary()).toBe(text);
+    expect(bar()?.hidden).toBe(false);
+  });
+
+  it("puts each listen call's progress on its own line", () => {
+    setShowThinking(true);
+    const second = { id: "c3", name: "listen", arguments: '{"start":600,"end":900}' };
+    const conversation = start([frames("c0"), listen, second]);
+    const text = "Listening to 10:00 to 15:00 · Analysing audio · 7%";
+    conversation.showToolProgress("c3", reading(text));
+    const lines = [...list().querySelectorAll(".activity-call.is-pending .activity-call-label")];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Getting the frame at 0:10…",
+      "Listening to 0:00 to 10:00…",
+      text,
+    ]);
   });
 });
 

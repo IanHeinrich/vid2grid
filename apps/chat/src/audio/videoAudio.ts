@@ -5,7 +5,6 @@ import {
   Vid2GridError,
   type AudioAnalysisOptions,
   type AudioAnalysisPorts,
-  type AudioAnalysisProgress,
   type AudioAnalysisRequest,
   type AudioTrack,
 } from "@vid2grid/core";
@@ -15,6 +14,7 @@ import { clamp, mergeSpans, sameSpans } from "../spans";
 import { errorText } from "../text";
 import { spanListText } from "../time";
 import type { AudioCoverage, AudioSpan, ChatStore, VideoAudio } from "../types";
+import { jobProgress, type AudioJobProgress } from "./audioProgress";
 
 // Shorter stretches are not worth a decode, so coverage counts them as heard.
 const MIN_GAP_SECONDS = 0.5;
@@ -54,7 +54,7 @@ export interface AudioDeps {
 
 export interface EnsureAudioOptions {
   signal?: AbortSignal;
-  onProgress?: (progress: AudioAnalysisProgress) => void;
+  onProgress?: (progress: AudioJobProgress) => void;
 }
 
 // The track exists but could not be decoded; unlike a missing track, this is never saved.
@@ -255,17 +255,21 @@ async function analyseMissing(
   let audio = withLabels(stored ?? emptyAudio(source.fileKey, deps.labels, now()), deps.labels);
   if (audio.noAudio) return audio;
   const analyse = deps.analyse ?? analyseWithBrowser;
-  const analysisOptions: AudioAnalysisOptions = {
-    ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.onProgress ? { onProgress: options.onProgress } : {}),
-  };
-  for (const job of plannedJobs(audio, source.durationSeconds, clampedRange(source, range))) {
+  const jobs = plannedJobs(audio, source.durationSeconds, clampedRange(source, range));
+  const seconds = jobs.map((job) => job.endSeconds - job.startSeconds);
+  const report = options.onProgress && jobProgress(seconds, options.onProgress);
+  for (const [piece, job] of jobs.entries()) {
     options.signal?.throwIfAborted();
     const request: AudioAnalysisRequest = {
       labels: job.sounds ? audio.labels : [],
       backgroundLabels: audio.backgroundLabels,
       startSeconds: job.startSeconds,
       endSeconds: job.endSeconds,
+    };
+    const stages = { sounds: request.labels.length > 0, speech: job.speech };
+    const analysisOptions: AudioAnalysisOptions = {
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(report ? { onProgress: (progress) => report(piece, progress, stages) } : {}),
     };
     try {
       const track = await analyse(source.file, request, job.speech, analysisOptions);
@@ -373,16 +377,4 @@ export function cachedAudio(fileKey: string): VideoAudio | undefined {
 
 export function cachedAudioCoverage(fileKey: string, labels: AudioLabels): AudioCoverage {
   return audioCoverage(cachedAudio(fileKey), labels);
-}
-
-const STAGE_TEXT: Record<AudioAnalysisProgress["stage"], string> = {
-  "sound-model": "Loading the sound model",
-  sounds: "Listening for sounds",
-  "speech-model": "Loading the speech model",
-  speech: "Transcribing speech",
-};
-
-export function audioProgressText({ stage, done, total }: AudioAnalysisProgress): string {
-  const share = total > 0 ? ` ${Math.round((done / total) * 100)}%` : "";
-  return `${STAGE_TEXT[stage]}…${share}`;
 }

@@ -1,7 +1,6 @@
-import type { AudioAnalysisProgress } from "@vid2grid/core";
+import { audioJobMeter, readingLine, type AudioJobProgress } from "../../audio/audioProgress";
 import {
   AUDIO_PIECE_SECONDS,
-  audioProgressText,
   ensureAudio,
   settingsLabels,
   type AudioDeps,
@@ -51,8 +50,8 @@ export function prepareAudio(ctx: VideoPanelContext, chatId: string, toolCtx: To
     });
 }
 
-function piecePrefix(index: number, pieces: number): string {
-  return pieces > 1 ? `Audio ${index + 1} of ${pieces}: ` : "";
+function chipText(line: string): string {
+  return `Audio: ${line.charAt(0).toLowerCase()}${line.slice(1)}`;
 }
 
 // One piece per call, so a turn's listen call can run between pieces instead of after them all.
@@ -69,17 +68,31 @@ async function hearWholeVideo(
   const durationSeconds = toolCtx.video.durationSeconds;
   const source = { file: toolCtx.file, fileKey: prep.fileKey, durationSeconds };
   const pieces = Math.max(1, Math.ceil(durationSeconds / AUDIO_PIECE_SECONDS));
+  const meter = audioJobMeter();
+  // Pieces heard before are left out, so they neither count as progress nor hurry the time left.
+  let left = durationSeconds;
+  let heard = 0;
   for (let index = 0; index < pieces; index++) {
     const range = {
       startSeconds: index * AUDIO_PIECE_SECONDS,
       endSeconds: Math.min(durationSeconds, (index + 1) * AUDIO_PIECE_SECONDS),
     };
-    const onProgress = (progress: AudioAnalysisProgress) =>
-      showAudioPrep(ctx, prep, `${piecePrefix(index, pieces)}${audioProgressText(progress)}`);
+    const seconds = range.endSeconds - range.startSeconds;
+    let analysed = false;
+    const onProgress = (progress: AudioJobProgress) => {
+      analysed = true;
+      const fraction = left > 0 ? (heard + progress.fraction * seconds) / left : 0;
+      const reading = meter.read({ ...progress, fraction }, Date.now());
+      showAudioPrep(ctx, prep, chipText(readingLine(reading)));
+    };
     const audio = await ensureAudio(deps, source, range, {
       signal: prep.controller.signal,
       onProgress,
     });
+    // Time spent waiting on another analysis of this video before the next piece is not counted.
+    meter.pause(Date.now());
     if (audio.noAudio) return;
+    if (analysed) heard += seconds;
+    else left -= seconds;
   }
 }

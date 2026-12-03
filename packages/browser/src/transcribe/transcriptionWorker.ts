@@ -9,6 +9,7 @@ import {
 import type { PortProgress, TranscriptSegment } from "@vid2grid/core";
 import { modelDownloadProgress } from "../shared/modelDownloadProgress";
 import { serveWorkerRequests } from "../shared/serveWorkerRequests";
+import { modelPreferringWebGpu } from "../shared/webGpu";
 import type { SpeechWindow } from "./speechWindows";
 
 const MODEL_ID = "Xenova/whisper-tiny.en";
@@ -50,22 +51,23 @@ const reportProgress = serveWorkerRequests<
   TranscriptSegment[] | number[]
 >(transcribe);
 
-let transcriberPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
+// Measured on whisper-tiny: the encoder gains most on the GPU, but the decoder's many tiny
+// per-token steps ran slower there (fp32) or less accurately (q4) than on the CPU.
+const WEBGPU_OPTIONS = {
+  device: { encoder_model: "webgpu", decoder_model_merged: "wasm" },
+  dtype: { encoder_model: "fp32", decoder_model_merged: "q8" },
+} as const;
 
-function getTranscriber(): Promise<AutomaticSpeechRecognitionPipeline> {
-  if (!transcriberPromise) {
-    transcriberPromise = pipeline<"automatic-speech-recognition">(
-      "automatic-speech-recognition",
-      MODEL_ID,
-      {
-        progress_callback: modelDownloadProgress((percent) =>
-          reportProgress({ stage: "model", done: percent, total: PERCENT_TOTAL }),
-        ),
-      },
-    );
-  }
-  return transcriberPromise;
+function loadTranscriber(onWebGpu: boolean): Promise<AutomaticSpeechRecognitionPipeline> {
+  return pipeline<"automatic-speech-recognition">("automatic-speech-recognition", MODEL_ID, {
+    progress_callback: modelDownloadProgress((percent) =>
+      reportProgress({ stage: "model", done: percent, total: PERCENT_TOTAL }),
+    ),
+    ...(onWebGpu ? WEBGPU_OPTIONS : {}),
+  });
 }
+
+const whisper = modelPreferringWebGpu(loadTranscriber);
 
 function onlyResult(
   output: AutomaticSpeechRecognitionOutput | AutomaticSpeechRecognitionOutput[],
@@ -106,8 +108,14 @@ function joinWindows(
   return timed.chunks.map(({ text, timestamp: [start, end] }) => ({ text, start, end }));
 }
 
-async function transcribe(request: TranscribeRequest): Promise<TranscriptSegment[] | number[]> {
-  const transcriber = await getTranscriber();
+function transcribe(request: TranscribeRequest): Promise<TranscriptSegment[] | number[]> {
+  return whisper.run((transcriber) => transcribeWith(transcriber, request));
+}
+
+async function transcribeWith(
+  transcriber: AutomaticSpeechRecognitionPipeline,
+  request: TranscribeRequest,
+): Promise<TranscriptSegment[] | number[]> {
   const parts = transcriber as unknown as WhisperParts;
   switch (request.kind) {
     case "clip":

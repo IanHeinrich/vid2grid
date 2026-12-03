@@ -102,9 +102,16 @@ report as one name. Core reaches the audio only through
 window. `packages/browser/src/audio/` supplies the ports as
 `createBrowserAudioPorts`, with a zero-shot sound classifier worker that
 averages a label's wordings into one text embedding, and the Whisper worker for
-speech. For analysis Whisper hears five second pieces without timestamps, one
-cue per piece, skipping near-silent ones. A cue that is a single tag such as
-`(laughter)` is listed as a sound rather than speech.
+speech. For analysis Whisper hears 30 second windows with timestamps, skipping
+near-silent ones, and each run of windows between silences is joined on its
+own. A window that heard sound but came back without words is heard again as
+five second pieces without timestamps, one cue per piece, since timestamp mode
+can miss brief speech on its own. Sound scoring and transcription run at the
+same time, and either failing stops the other. Both workers put their audio
+model on WebGPU when the browser has an adapter (Whisper only its encoder; its
+per-token decoder measured faster on WASM) and move to WASM for good if a load
+or a run fails there. A cue that is a single tag such as `(laughter)` is listed
+as a sound rather than speech.
 `packages/browser/src/capture/mp4AudioDecoder.ts` decodes just the requested
 range of an unfragmented MP4 or MOV, and other files fall back to decoding the
 whole file. The website's transcript keeps Whisper's timestamps, and from an

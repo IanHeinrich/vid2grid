@@ -1,5 +1,6 @@
 import { modelVisionProfile } from "@vid2grid/core";
 import { orWhenAborted } from "../abort";
+import type { AudioReading } from "../audio/audioProgress";
 import {
   runTurn,
   type AnswerNowReason,
@@ -105,6 +106,7 @@ export interface TurnView {
   reset(messages: readonly ChatMessage[]): void;
   show(message: ChatMessage): void;
   apply(event: TurnEvent): void;
+  showToolProgress(callId: string, reading: AudioReading): void;
   showError(text: string): void;
   endTurn(): void;
   clearErrors(): void;
@@ -385,10 +387,13 @@ function audioFor(
   { chat, toolCtx }: { chat: Chat; toolCtx: ToolContext | undefined },
   signal: AbortSignal,
 ): Promise<TurnAudio> {
-  const { store, status } = ctx.deps;
+  const { store, status, conversation } = ctx.deps;
   const { settings } = ctx.state;
   const keys = { fileKey: toolCtx?.video.fileKey, chatVideoKey: chat.video?.fileKey };
-  return turnAudio({ on, ...keys, store, settings, status, signal });
+  const onProgress = (callId: string, reading: AudioReading) => {
+    if (ctx.state.currentChat?.id === chat.id) conversation.showToolProgress(callId, reading);
+  };
+  return turnAudio({ on, ...keys, store, settings, status, signal, onProgress });
 }
 
 async function recordTranscript(
@@ -577,7 +582,7 @@ async function compareTurn(
 }
 
 function onTurnEvent(ctx: TurnsContext, chat: Chat, event: TurnEvent, progress: AudioStatus): void {
-  if (event.type === "toolDone") progress.clear();
+  if (event.type === "toolDone") progress.ended(event.message.toolCallId);
   if (event.type === "note") {
     addNote(ctx, chat.id, event.note).catch((error: unknown) => {
       ctx.deps.status.show(`Could not save the note: ${errorText(error)}`, "error");

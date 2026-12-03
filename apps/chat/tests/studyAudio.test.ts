@@ -55,7 +55,7 @@ describe("audio alongside a study", () => {
     analyseAudio.mockImplementationOnce(hangingAnalysis);
     progressingStudy(1);
     startFromDialog();
-    await vi.waitFor(() => expect(audioLine().textContent).toBe("Listening for sounds… 25%"));
+    await vi.waitFor(() => expect(audioLine().textContent).toBe("Listening for sounds · 3%"));
     els.study.progress.pauseButton.click();
     await vi.waitFor(() =>
       expect(audioLine().textContent).toBe("Audio paused. What was heard is kept."),
